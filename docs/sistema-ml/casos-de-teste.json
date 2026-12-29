@@ -1,0 +1,152 @@
+{
+  "aviso": "Valores de dez/2026 para teste. Conferir antes de usar como regra. 'ficticio': true = caso inventado.",
+  "casos": [
+    {
+      "id": "empate_volume",
+      "ficticio": true,
+      "entrada": {
+        "lucro_atual": 12,
+        "lucro_proposta": 8
+      },
+      "esperado": {
+        "empate_volume": 1.5
+      }
+    },
+    {
+      "id": "ganho_certo_kit10_1x1_30mm",
+      "entrada": {
+        "preco_atual": 890,
+        "recebe_atual": 679.7,
+        "preco_proposta": 863.3,
+        "recebe_proposta": 707.86
+      },
+      "esperado": {
+        "diferenca_recebe": 28.16,
+        "classe": "GANHO CERTO"
+      }
+    },
+    {
+      "id": "ganho_certo_1x1_30mm",
+      "entrada": {
+        "preco_atual": 119.9,
+        "recebe_atual": 76.96,
+        "preco_proposta": 116.3,
+        "recebe_proposta": 80.75
+      },
+      "esperado": {
+        "diferenca_recebe": 3.79,
+        "classe": "GANHO CERTO"
+      }
+    },
+    {
+      "id": "roas_alto_com_prejuizo",
+      "entrada": {
+        "preco": 78.99,
+        "recebe": 59.36,
+        "produto": 50.34,
+        "imposto": null,
+        "embalagem": null,
+        "roas": 8.2
+      },
+      "esperado": {
+        "lucro_un_antes_ads_sem_imposto_nem_embalagem": 9.02,
+        "acos_equilibrio_pct": 11.42,
+        "roas_equilibrio": 8.76,
+        "resultado_por_venda_anunciada": -0.61,
+        "automatico": "BLOQUEADO"
+      }
+    },
+    {
+      "id": "prejuizo_antes_do_ads",
+      "entrada": {
+        "recebe": 45.25,
+        "produto": 50.34
+      },
+      "esperado": {
+        "lucro_un": -5.09,
+        "anunciar": false
+      }
+    },
+    {
+      "id": "preco_minimo_sem_troca_de_faixa",
+      "ficticio": true,
+      "entrada": {
+        "custo": 40,
+        "outros": 2,
+        "frete": 20,
+        "tarifa_fixa": 0,
+        "comissao": 0.12,
+        "imposto": 0.1,
+        "margem_min": 0.05
+      },
+      "esperado": {
+        "preco_minimo": 84.93
+      }
+    },
+    {
+      "id": "tacos_dezembro_1_a_25",
+      "entrada": {
+        "investimento": 29279,
+        "vendas_brutas": 352268
+      },
+      "esperado": {
+        "tacos_pct": 8.31
+      }
+    },
+    {
+      "id": "tacos_por_participacao",
+      "entrada": {
+        "acos_pct": 13,
+        "participacao_ads_pct": 67
+      },
+      "esperado": {
+        "tacos_pct": 8.71
+      }
+    },
+    {
+      "id": "revisao_de_gasto",
+      "entrada": {
+        "valor_1": 770.89,
+        "valor_2": 830.56
+      },
+      "esperado": {
+        "versoes_guardadas": 2,
+        "valor_vigente": 830.56
+      }
+    },
+    {
+      "id": "lucro_negativo_nunca_empata",
+      "ficticio": true,
+      "entrada": {
+        "lucro_atual": 5,
+        "lucro_proposta": -1
+      },
+      "esperado": {
+        "empate_volume": null,
+        "classe": "PIORA"
+      }
+    },
+    {
+      "id": "perda_de_vendas_tolerada",
+      "ficticio": true,
+      "entrada": {
+        "lucro_atual": 8,
+        "lucro_proposta": 10
+      },
+      "esperado": {
+        "perda_tolerada_pct": 20
+      }
+    },
+    {
+      "id": "imposto_vazio",
+      "ficticio": true,
+      "entrada": {
+        "imposto": null
+      },
+      "esperado": {
+        "rotulo": "lucro sem imposto",
+        "automatico": "BLOQUEADO"
+      }
+    }
+  ]
+}

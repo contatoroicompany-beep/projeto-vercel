@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<title>Promos ML</title>
+<style>
+  body { width: 300px; margin: 0; font: 13px/1.45 -apple-system, "Segoe UI", Inter, sans-serif; color: #1c2330; }
+  header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; background: #ffdb1f; font-weight: 700; }
+  header img { width: 22px; height: 22px; border-radius: 6px; }
+  main { padding: 12px 14px 14px; }
+  p { margin: 0 0 10px; color: #4a5566; }
+  button { width: 100%; padding: 8px 10px; margin-top: 6px; border: 0; border-radius: 8px; font: inherit; font-weight: 600; cursor: pointer; background: #2463eb; color: #fff; }
+  button.secondary { background: #eef1f5; color: #1c2330; }
+  input { width: 100%; box-sizing: border-box; padding: 7px 9px; border: 1px solid #ccd3dd; border-radius: 8px; font: 12px ui-monospace, monospace; }
+  .ok { color: #1a8a49; font-weight: 600; }
+  .accounts { margin: 6px 0 10px; padding: 0; list-style: none; }
+  .accounts li { padding: 4px 8px; margin-bottom: 4px; background: #f3f5f8; border-radius: 6px; font-weight: 600; }
+  .hidden { display: none; }
+  small { color: #7a8596; }
+</style>
+</head>
+<body>
+<header><img src="icons/48.png" alt="" />Promos ML</header>
+<main>
+  <section id="connected" class="hidden">
+    <p class="ok">Conectada à plataforma.</p>
+    <p>Abra um anúncio seu no Mercado Livre: o painel aparece no canto da página.</p>
+    <small>Contas do Mercado Livre:</small>
+    <ul id="accounts" class="accounts"></ul>
+    <button id="open" class="secondary">Abrir a plataforma</button>
+    <button id="disconnect" class="secondary">Desconectar este navegador</button>
+  </section>
+  <section id="disconnected" class="hidden">
+    <p>Conecte a extensão à sua conta da plataforma para ver margens e usar a IA nos anúncios.</p>
+    <button id="connect">Conectar</button>
+    <p style="margin-top:12px"><small>Ou cole o código gerado em Extensão, na plataforma:</small></p>
+    <input id="code" placeholder="pmx_…" autocomplete="off" />
+    <button id="paste" class="secondary">Colar código</button>
+    <p id="error" class="hidden" style="color:#c8322f;margin-top:8px"></p>
+  </section>
+</main>
+<script src="popup.js"></script>
+</body>
+</html>

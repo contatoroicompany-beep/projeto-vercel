@@ -1,0 +1,22 @@
+{
+    "manifest_version": 3,
+    "name": "Promos ML — margem e IA no Mercado Livre",
+    "short_name": "Promos ML",
+    "version": "0.1.0",
+    "description": "Margem, preço mínimo seguro e vendas na página do anúncio, e melhoria de título, descrição e ficha técnica com IA.",
+    "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
+    "action": { "default_popup": "popup.html", "default_title": "Promos ML" },
+    "background": { "service_worker": "background.js" },
+    "permissions": ["storage"],
+    "host_permissions": ["https://promos-ml-api.vercel.app/*"],
+    "content_scripts": [
+        {
+            "matches": ["https://*.mercadolivre.com.br/*"],
+            "js": ["content.js"],
+            "run_at": "document_idle"
+        }
+    ],
+    "externally_connectable": {
+        "matches": ["https://promos-ml-web.vercel.app/*", "http://localhost:3000/*"]
+    }
+}

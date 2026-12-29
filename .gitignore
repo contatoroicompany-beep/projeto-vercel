@@ -1,0 +1,11 @@
+node_modules/
+.next/
+dist/
+out/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.vercel/
+# Referências de negócio (custos, resultados, códigos de anúncio): ficam fora do repositório
+docs/sistema-ml/referencia/

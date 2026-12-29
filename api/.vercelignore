@@ -1,0 +1,20 @@
+# Secrets never leave this machine — env vars are configured in the Vercel project instead.
+.env
+.env.*
+# Patterns are anchored with "/" so they only match top-level folders
+# (an unanchored "drizzle" would also drop src/infra/db/drizzle).
+# The web app is its own Vercel project (deployed from apps/web).
+/apps
+/node_modules
+/dist
+/.dev
+/.ml-probe-output
+/docs
+/tests
+/scripts
+/docker
+/docker-compose.test.yml
+/supabase
+/drizzle
+/vitest*.config.ts
+**/*.test.ts

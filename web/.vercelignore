@@ -1,0 +1,5 @@
+# Secrets never leave this machine — env vars are configured in the Vercel project instead.
+.env
+.env.*
+node_modules
+.next
