@@ -4,7 +4,7 @@ import type { FastifyInstance } from "fastify";
 import type { AdsRepository } from "../../../core/ports/ads-repository.js";
 import type { PricingRepository } from "../../../core/ports/pricing-repository.js";
 import type { SalesRepository } from "../../../core/ports/sales-repository.js";
-import { buildAdsOverview } from "../../../core/ads/overview.js";
+import { buildAdsOverview, daysBetween, MAX_PERIOD_DAYS } from "../../../core/ads/overview.js";
 import { commitImport, previewImport } from "../../../core/ads/import.js";
 import { AuthenticationError } from "../../../core/domain/errors.js";
 import { isRealDay } from "../../../core/domain/ads.js";
@@ -57,6 +57,7 @@ const importSchema = z.object({
 });
 
 const rangeQuery = z.object({ from: day.optional(), to: day.optional() });
+const overviewQuery = rangeQuery.extend({ compare: z.enum(["previous", "month", "none"]).optional() });
 const mapSchema = z.object({
     adKey: z.string().trim().min(1).max(200),
     mlb: z.string().trim().toUpperCase().regex(/^MLB\d+$/).nullable(),
@@ -81,8 +82,12 @@ export function registerAdsRoutes(
     // Arquivos de planilha viram JSON: o limite da Vercel (4,5 MB) é o teto real.
     const bigBody = { bodyLimit: 4 * 1024 * 1024 };
 
-    app.get("/ads/overview", { preHandler: verifyAuth }, async (request) => {
-        const query = rangeQuery.parse(request.query);
+    app.get("/ads/overview", { preHandler: verifyAuth }, async (request, reply) => {
+        const query = overviewQuery.parse(request.query);
+        // Período livre (hoje, 7 dias, 30 dias, mês, datas à escolha), no máximo 366 dias.
+        if ((query.from && query.to && query.from > query.to) || (query.from && query.to && daysBetween(query.from, query.to) > MAX_PERIOD_DAYS)) {
+            return reply.status(400).send({ error: "invalid_period" });
+        }
         return buildAdsOverview(deps, userOf(request.userId), query);
     });
 

@@ -15,11 +15,25 @@ export interface AdsOverviewDeps {
     pricingRepository: Pick<PricingRepository, "getComputeInput">;
 }
 
+export type CompareMode = "previous" | "month" | "none";
+
+export interface PeriodStats extends WindowStats {
+    /** Faturamento total dos pedidos nos dias do período que têm Ads (null = pedidos de algum desses dias não importados). */
+    totalRevenueCents: number | null;
+    /** Total − receita do Ads (null quando o total é desconhecido ou menor que a receita atribuída). */
+    organicRevenueCents: number | null;
+    tacos: number | null;
+    /** Dias parciais incluídos neste período (o dia corrente ainda não fechou). */
+    partialDays: number;
+}
+
+/** Um dia do período. Dia sem Ads importado tem `hasData: false` e valores null: nunca zero. */
 export interface DaySeriesPoint {
     day: string;
-    investCents: number;
-    adsRevenueCents: number;
-    unitsAds: number;
+    hasData: boolean;
+    investCents: number | null;
+    adsRevenueCents: number | null;
+    unitsAds: number | null;
     roas: number | null;
     acos: number | null;
     /** Faturamento total dos pedidos do dia (null = pedidos desse dia ainda não importados). */
@@ -30,6 +44,17 @@ export interface DaySeriesPoint {
     partial: boolean;
 }
 
+export interface AdDailyPoint {
+    day: string;
+    investCents: number | null;
+    revenueCents: number | null;
+    unitsAds: number | null;
+    roas: number | null;
+    acos: number | null;
+    position: number | null;
+    partial: boolean;
+}
+
 export interface AdSummary {
     adKey: string;
     mlb: string | null;
@@ -37,6 +62,11 @@ export interface AdSummary {
     roasTarget: number | null;
     paused: boolean;
     keyword: string | null;
+    /** Período escolhido (inclui dia parcial, sinalizado em `includesPartial`). */
+    period: WindowStats;
+    comparePeriod: WindowStats | null;
+    daily: AdDailyPoint[];
+    /** Últimos 7 dias completos: base dos sinais e do plano (as regras são definidas nessa janela). */
     last7: WindowStats;
     prev7: WindowStats;
     position: { current: number | null; page: number | null; delta7: number | null };
@@ -46,6 +76,8 @@ export interface AdSummary {
     unitProfitCents: number | null;
     breakevenRoas: number | null;
     breakevenAcos: number | null;
+    /** Lucro do período depois do Ads (null = margem desconhecida). */
+    profitPeriodAfterAdsCents: number | null;
     /** Lucro dos últimos 7 dias depois do Ads (null = margem desconhecida). */
     profit7AfterAdsCents: number | null;
     daysSinceChange: number | null;
@@ -71,12 +103,20 @@ export interface PlanItem {
 
 export interface AdsOverview {
     empty: boolean;
+    /** Intervalo de dias com dados importados. */
     range: { from: string; to: string } | null;
+    today: string;
     lastCompleteDay: string | null;
+    period: { from: string; to: string; days: number } | null;
+    compare: { from: string; to: string; mode: Exclude<CompareMode, "none"> } | null;
+    includesPartial: boolean;
     series: DaySeriesPoint[];
+    compareSeries: DaySeriesPoint[];
     account: {
-        last7: WindowStats & { tacos: number | null; totalRevenueCents: number | null };
-        prev7: WindowStats & { tacos: number | null; totalRevenueCents: number | null };
+        period: PeriodStats;
+        compare: PeriodStats | null;
+        last7: PeriodStats;
+        prev7: PeriodStats;
         month: { key: string; investCents: number; adsRevenueCents: number; totalRevenueCents: number | null; tacos: number | null };
         prevMonth: { key: string; investCents: number; adsRevenueCents: number; totalRevenueCents: number | null; tacos: number | null } | null;
     } | null;
@@ -90,6 +130,32 @@ export function samePeriodLastDay(prevMonthKey: string, lastCompleteDay: string)
     const dayOfMonth = Number(lastCompleteDay.slice(8, 10));
     const daysInPrev = Number(addDays(`${addDays(`${prevMonthKey}-01`, 32).slice(0, 7)}-01`, -1).slice(8, 10));
     return `${prevMonthKey}-${String(Math.min(dayOfMonth, daysInPrev)).padStart(2, "0")}`;
+}
+
+/** O mesmo dia do mês, `delta` meses antes (limitado ao tamanho do mês). 31/03 − 1 mês = 28/02 (ou 29). */
+export function shiftMonth(day: string, delta: number): string {
+    const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+    const target = new Date(Date.UTC(y, m - 1 + delta, 1));
+    const daysInTarget = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+    return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, "0")}-${String(Math.min(d, daysInTarget)).padStart(2, "0")}`;
+}
+
+export function daysBetween(from: string, to: string): number {
+    return Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
+}
+
+export function eachDay(from: string, to: string): string[] {
+    const out: string[] = [];
+    for (let day = from; day <= to; day = addDays(day, 1)) out.push(day);
+    return out;
+}
+
+/** Período de comparação: o mesmo número de dias logo antes, ou o mesmo trecho do mês anterior. */
+export function comparePeriod(from: string, to: string, mode: CompareMode): { from: string; to: string } | null {
+    if (mode === "none") return null;
+    if (mode === "month") return { from: shiftMonth(from, -1), to: shiftMonth(to, -1) };
+    const length = daysBetween(from, to);
+    return { from: addDays(from, -length), to: addDays(from, -1) };
 }
 
 const SP_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -123,100 +189,116 @@ function sumTotalsForDays(totals: Map<string, number>, days: Set<string>): numbe
     return sum;
 }
 
+function periodStats(rows: AdsDayRow[], totals: Map<string, number>, from: string, to: string): PeriodStats {
+    const inRange = rows.filter((row) => row.day >= from && row.day <= to);
+    const stats = windowStats(inRange);
+    const totalRevenueCents = sumTotalsForDays(totals, new Set(inRange.map((row) => row.day)));
+    return {
+        ...stats,
+        totalRevenueCents,
+        organicRevenueCents: totalRevenueCents !== null && totalRevenueCents >= stats.revenueCents ? totalRevenueCents - stats.revenueCents : null,
+        tacos: tacos(stats.investCents, totalRevenueCents),
+        partialDays: new Set(inRange.filter((row) => row.isPartial).map((row) => row.day)).size,
+    };
+}
+
 function monthBlock(rows: AdsDayRow[], totals: Map<string, number>, key: string, lastDay: string) {
     const inMonth = rows.filter((row) => row.day.startsWith(key) && row.day <= lastDay && !row.isPartial);
     const investCents = inMonth.reduce((sum, row) => sum + row.investCents, 0);
     const adsRevenueCents = inMonth.reduce((sum, row) => sum + row.revenueCents, 0);
-    const days = new Set(inMonth.map((row) => row.day));
-    // Só soma o total dos dias que têm Ads: o TACOS compara o mesmo período dos dois lados.
-    let total = 0;
-    let missing = false;
-    for (const day of days) {
-        const value = totals.get(day);
-        if (value === undefined) missing = true;
-        else total += value;
-    }
-    const totalRevenueCents = days.size > 0 && !missing ? total : null;
+    const totalRevenueCents = sumTotalsForDays(totals, new Set(inMonth.map((row) => row.day)));
     return { key, investCents, adsRevenueCents, totalRevenueCents, tacos: tacos(investCents, totalRevenueCents) };
 }
+
+export const MAX_PERIOD_DAYS = 366;
 
 export async function buildAdsOverview(
     deps: AdsOverviewDeps,
     userId: string,
-    options: { from?: string; to?: string; adjustments?: AdsAdjustment[] } = {},
+    options: { from?: string; to?: string; compare?: CompareMode; adjustments?: AdsAdjustment[]; today?: string } = {},
 ): Promise<AdsOverview> {
+    const today = options.today ?? spDay(new Date());
+    const empty = (range: AdsOverview["range"] = null): AdsOverview => ({
+        empty: true, range, today, lastCompleteDay: null, period: null, compare: null, includesPartial: false,
+        series: [], compareSeries: [], account: null, ads: [], plan: [], unmappedAds: [],
+    });
     const range = await deps.adsRepository.dailyRange(userId);
-    if (!range) {
-        return { empty: true, range: null, lastCompleteDay: null, series: [], account: null, ads: [], plan: [], unmappedAds: [] };
-    }
-    const to = options.to ?? range.to;
-    const from = options.from ?? (range.from > addDays(to, -59) ? range.from : addDays(to, -59));
-    // Sempre lê o mês anterior inteiro, para o comparativo mensal.
-    const monthKey = to.slice(0, 7);
+    if (!range) return empty();
+
+    // Dia completo mais recente da conta (dia parcial nunca é base de comparação nem de regra).
+    const recent = await deps.adsRepository.listDaily(userId, addDays(range.to, -45) < range.from ? range.from : addDays(range.to, -45), range.to);
+    const partialRecent = new Set(recent.filter((row) => row.isPartial).map((row) => row.day));
+    const lastCompleteDay = [...new Set(recent.map((row) => row.day))].filter((day) => !partialRecent.has(day)).sort().at(-1) ?? null;
+    if (!lastCompleteDay) return empty(range);
+
+    // Período pedido (padrão: 7 dias completos até o último dia completo).
+    const to = options.to ?? lastCompleteDay;
+    const from = options.from ?? addDays(to, -6);
+    if (from > to || daysBetween(from, to) > MAX_PERIOD_DAYS) return empty(range);
+    const mode = options.compare ?? "previous";
+    const cmp = comparePeriod(from, to, mode);
+
+    const monthKey = lastCompleteDay.slice(0, 7);
     const prevMonthKey = addDays(`${monthKey}-01`, -1).slice(0, 7);
     const prevMonthStart = `${prevMonthKey}-01`;
-    const wanted = from < prevMonthStart ? from : prevMonthStart;
-    const readFrom = wanted < range.from ? range.from : wanted;
-    const rows = await deps.adsRepository.listDaily(userId, readFrom, to);
+    const last7From = addDays(lastCompleteDay, -6);
+    const prev7From = addDays(lastCompleteDay, -13);
+    const prev7To = addDays(lastCompleteDay, -7);
+    const earliest = [from, cmp?.from ?? from, prevMonthStart, prev7From].sort()[0]!;
+    const readFrom = earliest < range.from ? range.from : earliest;
+    const readTo = to > range.to ? to : range.to;
+    const rows = await deps.adsRepository.listDaily(userId, readFrom, readTo);
     const adjustments = options.adjustments ?? (await deps.adsRepository.listAdjustments(userId));
     const adMap = await deps.adsRepository.getAdMap(userId);
-    const totals = await totalRevenueByDay(deps, userId, readFrom, to);
+    const totals = await totalRevenueByDay(deps, userId, readFrom, readTo);
 
     const partialDays = new Set(rows.filter((row) => row.isPartial).map((row) => row.day));
-    const days = [...new Set(rows.map((row) => row.day))].sort();
-    const completeDays = days.filter((day) => !partialDays.has(day));
-    const lastCompleteDay = completeDays.at(-1) ?? null;
-    if (!lastCompleteDay) {
-        return { empty: true, range, lastCompleteDay: null, series: [], account: null, ads: [], plan: [], unmappedAds: [] };
-    }
-
-    // Série diária da conta (todos os dias do período pedido).
-    const series: DaySeriesPoint[] = days
-        .filter((day) => day >= from)
-        .map((day) => {
+    const buildSeries = (a: string, b: string): DaySeriesPoint[] =>
+        eachDay(a, b).map((day) => {
             const dayRows = rows.filter((row) => row.day === day);
-            const investCents = dayRows.reduce((sum, row) => sum + row.investCents, 0);
-            const adsRevenueCents = dayRows.reduce((sum, row) => sum + row.revenueCents, 0);
+            const hasData = dayRows.length > 0;
+            const investCents = hasData ? dayRows.reduce((sum, row) => sum + row.investCents, 0) : null;
+            const adsRevenueCents = hasData ? dayRows.reduce((sum, row) => sum + row.revenueCents, 0) : null;
             const total = totals.get(day) ?? null;
             return {
                 day,
+                hasData,
                 investCents,
                 adsRevenueCents,
-                unitsAds: dayRows.reduce((sum, row) => sum + row.unitsAds, 0),
-                roas: roas(investCents, adsRevenueCents),
-                acos: acos(investCents, adsRevenueCents),
+                unitsAds: hasData ? dayRows.reduce((sum, row) => sum + row.unitsAds, 0) : null,
+                roas: investCents !== null && adsRevenueCents !== null ? roas(investCents, adsRevenueCents) : null,
+                acos: investCents !== null && adsRevenueCents !== null ? acos(investCents, adsRevenueCents) : null,
                 totalRevenueCents: total,
-                organicRevenueCents: total !== null && total >= adsRevenueCents ? total - adsRevenueCents : null,
-                tacos: tacos(investCents, total),
+                organicRevenueCents: total !== null && adsRevenueCents !== null && total >= adsRevenueCents ? total - adsRevenueCents : null,
+                tacos: investCents !== null ? tacos(investCents, total) : null,
                 partial: partialDays.has(day),
             };
         });
 
-    const last7From = addDays(lastCompleteDay, -6);
-    const prev7From = addDays(lastCompleteDay, -13);
-    const prev7To = addDays(lastCompleteDay, -7);
-    const inWindow = (list: AdsDayRow[], a: string, b: string) => list.filter((row) => row.day >= a && row.day <= b && !row.isPartial);
-    const accountWindow = (a: string, b: string) => {
-        const windowRows = inWindow(rows, a, b);
-        const stats = windowStats(windowRows);
-        // O TACOS compara o mesmo conjunto de dias dos dois lados: só os dias que têm Ads importado.
-        const totalRevenueCents = sumTotalsForDays(totals, new Set(windowRows.map((row) => row.day)));
-        return { ...stats, totalRevenueCents, tacos: tacos(stats.investCents, totalRevenueCents) };
-    };
+    const inLast7 = (list: AdsDayRow[]) => list.filter((row) => row.day >= last7From && row.day <= lastCompleteDay && !row.isPartial);
+    const inPrev7 = (list: AdsDayRow[]) => list.filter((row) => row.day >= prev7From && row.day <= prev7To && !row.isPartial);
     const account = {
-        last7: accountWindow(last7From, lastCompleteDay),
-        prev7: accountWindow(prev7From, prev7To),
+        period: periodStats(rows, totals, from, to),
+        compare: cmp ? periodStats(rows, totals, cmp.from, cmp.to) : null,
+        last7: periodStats(rows.filter((row) => !row.isPartial), totals, last7From, lastCompleteDay),
+        prev7: periodStats(rows.filter((row) => !row.isPartial), totals, prev7From, prev7To),
         month: monthBlock(rows, totals, monthKey, lastCompleteDay),
         // Mesmo número de dias do mês anterior: só assim investimento e faturamento são comparáveis.
         prevMonth: monthBlock(rows, totals, prevMonthKey, samePeriodLastDay(prevMonthKey, lastCompleteDay)),
     };
-    if (account.prevMonth && account.prevMonth.investCents === 0) (account as { prevMonth: unknown }).prevMonth = null;
+    const prevMonth = account.prevMonth.investCents === 0 ? null : account.prevMonth;
 
     // Preço médio e margem por anúncio vinculado.
     const stats = await deps.salesRepository.listStats(userId, new Date(Date.now() - 45 * 24 * 60 * 60 * 1000));
     const priceByMlb = new Map(stats.map((row) => [row.mlb, row.averagePrice as number]));
 
-    const adKeys = [...new Set(rows.filter((row) => row.day >= addDays(lastCompleteDay, -13)).map((row) => row.adKey))].sort();
+    const adKeys = [
+        ...new Set(
+            rows
+                .filter((row) => (row.day >= from && row.day <= to) || (cmp && row.day >= cmp.from && row.day <= cmp.to) || row.day >= prev7From)
+                .map((row) => row.adKey),
+        ),
+    ].sort();
     const ads: AdSummary[] = [];
     for (const adKey of adKeys) {
         const history = rows.filter((row) => row.adKey === adKey);
@@ -239,13 +321,28 @@ export async function buildAdsOverview(
         }
         const unitProfitCents = marginBeforeAds !== null && averagePriceCents !== null ? Math.round(averagePriceCents * marginBeforeAds) : null;
         const be = breakevenRoas(marginBeforeAds);
-        const last7 = windowStats(inWindow(history, last7From, lastCompleteDay));
-        const prev7 = windowStats(inWindow(history, prev7From, prev7To));
+        const last7 = windowStats(inLast7(history));
+        const prev7 = windowStats(inPrev7(history));
+        const period = windowStats(history.filter((row) => row.day >= from && row.day <= to));
+        const comparePeriodStats = cmp ? windowStats(history.filter((row) => row.day >= cmp.from && row.day <= cmp.to)) : null;
+        const daily: AdDailyPoint[] = eachDay(from, to).map((day) => {
+            const row = history.find((entry) => entry.day === day);
+            return {
+                day,
+                investCents: row?.investCents ?? null,
+                revenueCents: row?.revenueCents ?? null,
+                unitsAds: row?.unitsAds ?? null,
+                roas: row ? roas(row.investCents, row.revenueCents) : null,
+                acos: row ? acos(row.investCents, row.revenueCents) : null,
+                position: row?.position ?? null,
+                partial: row?.isPartial ?? false,
+            };
+        });
         const positioned = history.filter((row) => row.position !== null && !row.isPartial).sort((a, b) => a.day.localeCompare(b.day));
         const lastPos = positioned.at(-1);
         const refPos = positioned.filter((row) => lastPos && row.day <= addDays(lastPos.day, -6)).at(-1);
 
-        // Última mudança registrada que cita este anúncio ou "conta toda" (aproximação por texto).
+        // Última mudança registrada que cita este anúncio ou a campanha dele (aproximação por texto).
         const mentions = adjustments
             .filter((adjustment) => adjustment.day && adjustment.day <= lastCompleteDay)
             .filter((adjustment) => {
@@ -272,6 +369,9 @@ export async function buildAdsOverview(
             roasTarget: latest?.roasTarget ?? null,
             paused: latest?.paused ?? false,
             keyword: latest?.keyword ?? null,
+            period,
+            comparePeriod: comparePeriodStats,
+            daily,
             last7,
             prev7,
             position: {
@@ -284,6 +384,7 @@ export async function buildAdsOverview(
             unitProfitCents,
             breakevenRoas: be,
             breakevenAcos: breakevenAcos(marginBeforeAds),
+            profitPeriodAfterAdsCents: profitAfterAds(unitProfitCents, period.unitsAds, period.investCents),
             profit7AfterAdsCents: profitAfterAds(unitProfitCents, last7.unitsAds, last7.investCents),
             daysSinceChange,
             signals,
@@ -292,10 +393,15 @@ export async function buildAdsOverview(
 
     return {
         empty: false,
-        range: { from, to },
+        range,
+        today,
         lastCompleteDay,
-        series,
-        account,
+        period: { from, to, days: daysBetween(from, to) },
+        compare: cmp && mode !== "none" ? { ...cmp, mode } : null,
+        includesPartial: account.period.partialDays > 0,
+        series: buildSeries(from, to),
+        compareSeries: cmp ? buildSeries(cmp.from, cmp.to) : [],
+        account: { ...account, prevMonth },
         ads,
         plan: buildPlan(ads),
         unmappedAds: ads.filter((ad) => !ad.mlb && ad.last7.investCents > 0).map((ad) => ad.adKey),

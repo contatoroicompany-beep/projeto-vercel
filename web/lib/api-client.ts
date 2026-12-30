@@ -1092,16 +1092,36 @@ export interface AdsWindowStats {
     acos: number | null;
 }
 
+export interface AdsPeriodStats extends AdsWindowStats {
+    totalRevenueCents: number | null;
+    organicRevenueCents: number | null;
+    tacos: number | null;
+    partialDays: number;
+}
+
+/** Um dia do período. Dia sem Ads importado tem `hasData: false` e valores null: nunca zero. */
 export interface AdsDaySeriesPoint {
     day: string;
-    investCents: number;
-    adsRevenueCents: number;
-    unitsAds: number;
+    hasData: boolean;
+    investCents: number | null;
+    adsRevenueCents: number | null;
+    unitsAds: number | null;
     roas: number | null;
     acos: number | null;
     totalRevenueCents: number | null;
     organicRevenueCents: number | null;
     tacos: number | null;
+    partial: boolean;
+}
+
+export interface AdsAdDailyPoint {
+    day: string;
+    investCents: number | null;
+    revenueCents: number | null;
+    unitsAds: number | null;
+    roas: number | null;
+    acos: number | null;
+    position: number | null;
     partial: boolean;
 }
 
@@ -1122,6 +1142,9 @@ export interface AdsAdSummary {
     roasTarget: number | null;
     paused: boolean;
     keyword: string | null;
+    period: AdsWindowStats;
+    comparePeriod: AdsWindowStats | null;
+    daily: AdsAdDailyPoint[];
     last7: AdsWindowStats;
     prev7: AdsWindowStats;
     position: { current: number | null; page: number | null; delta7: number | null };
@@ -1130,6 +1153,7 @@ export interface AdsAdSummary {
     unitProfitCents: number | null;
     breakevenRoas: number | null;
     breakevenAcos: number | null;
+    profitPeriodAfterAdsCents: number | null;
     profit7AfterAdsCents: number | null;
     daysSinceChange: number | null;
     signals: AdsSignal[];
@@ -1157,14 +1181,24 @@ export interface AdsMonthBlock {
     tacos: number | null;
 }
 
+export type AdsCompareMode = "previous" | "month" | "none";
+
 export interface AdsOverview {
     empty: boolean;
+    /** Intervalo de dias com dados importados. */
     range: { from: string; to: string } | null;
+    today: string;
     lastCompleteDay: string | null;
+    period: { from: string; to: string; days: number } | null;
+    compare: { from: string; to: string; mode: "previous" | "month" } | null;
+    includesPartial: boolean;
     series: AdsDaySeriesPoint[];
+    compareSeries: AdsDaySeriesPoint[];
     account: {
-        last7: AdsWindowStats & { tacos: number | null; totalRevenueCents: number | null };
-        prev7: AdsWindowStats & { tacos: number | null; totalRevenueCents: number | null };
+        period: AdsPeriodStats;
+        compare: AdsPeriodStats | null;
+        last7: AdsPeriodStats;
+        prev7: AdsPeriodStats;
         month: AdsMonthBlock;
         prevMonth: AdsMonthBlock | null;
     } | null;
@@ -1231,8 +1265,13 @@ export interface AdsImportRecord {
     undoneAt: string | null;
 }
 
-export async function getAdsOverview(config: ApiClientConfig): Promise<AdsOverview> {
-    return apiGet<AdsOverview>("/ads/overview", config);
+export async function getAdsOverview(config: ApiClientConfig, period: { from?: string; to?: string; compare?: AdsCompareMode } = {}): Promise<AdsOverview> {
+    const params = new URLSearchParams();
+    if (period.from) params.set("from", period.from);
+    if (period.to) params.set("to", period.to);
+    if (period.compare) params.set("compare", period.compare);
+    const query = params.toString();
+    return apiGet<AdsOverview>(`/ads/overview${query ? `?${query}` : ""}`, config);
 }
 
 export async function getAdsDaily(config: ApiClientConfig, range: { from?: string; to?: string } = {}): Promise<{ range: { from: string; to: string } | null; rows: AdsDayRowDto[] }> {

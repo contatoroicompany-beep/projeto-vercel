@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addDays, type AdsDayRow } from "../domain/ads.js";
 import { ProductCostNotFoundError } from "../domain/errors.js";
-import { buildAdsOverview, buildPlan, samePeriodLastDay, type AdsOverviewDeps } from "./overview.js";
+import { buildAdsOverview, buildPlan, comparePeriod, daysBetween, eachDay, samePeriodLastDay, shiftMonth, type AdsOverviewDeps } from "./overview.js";
 
 const row = (day: string, adKey: string, over: Partial<AdsDayRow> = {}): AdsDayRow => ({
     day, adKey, campaign: `${adKey} (ROAS 5x)`, roasTarget: 5, paused: false, keyword: null, page: null, position: null,
@@ -9,7 +9,7 @@ const row = (day: string, adKey: string, over: Partial<AdsDayRow> = {}): AdsDayR
 });
 const span = (from: string, n: number, adKey: string, over: Partial<AdsDayRow> = {}) => Array.from({ length: n }, (_, i) => row(addDays(from, i), adKey, over));
 
-function build(rows: AdsDayRow[], opts: { map?: Record<string, string>; costMissing?: boolean; price?: number; margin?: boolean } = {}) {
+function build(rows: AdsDayRow[], opts: { map?: Record<string, string>; costMissing?: boolean; price?: number; margin?: boolean; period?: { from?: string; to?: string; compare?: "previous" | "month" | "none" } } = {}) {
     const deps: AdsOverviewDeps = {
         adsRepository: {
             dailyRange: async () => (rows.length ? { from: rows.map((r) => r.day).sort()[0]!, to: rows.map((r) => r.day).sort().at(-1)! } : null),
@@ -39,7 +39,7 @@ function build(rows: AdsDayRow[], opts: { map?: Record<string, string>; costMiss
             },
         },
     };
-    return buildAdsOverview(deps, "u1");
+    return buildAdsOverview(deps, "u1", { today: "2026-12-30", ...opts.period });
 }
 
 describe("buildAdsOverview", () => {
@@ -56,11 +56,19 @@ describe("buildAdsOverview", () => {
         expect(day.tacos).toBeCloseTo(0.1); // 100 ÷ 1.000
         expect(day.organicRevenueCents).toBe(40_000);
     });
-    it("dia parcial é marcado e fica fora da última janela completa", async () => {
+    it("dia parcial é marcado, fica fora da base das regras e só entra no período quando pedido", async () => {
         const rows = [...span("2026-12-01", 13, "Kit 12"), row("2026-12-14", "Kit 12", { isPartial: true, investCents: 1 })];
-        const result = await build(rows);
-        expect(result.lastCompleteDay).toBe("2026-12-13");
-        expect(result.series.at(-1)).toMatchObject({ day: "2026-12-14", partial: true });
+        const padrao = await build(rows);
+        expect(padrao.lastCompleteDay).toBe("2026-12-13");
+        expect(padrao.period).toMatchObject({ from: "2026-12-07", to: "2026-12-13" });
+        expect(padrao.includesPartial).toBe(false);
+        const comHoje = await build(rows, { period: { from: "2026-12-14", to: "2026-12-14", compare: "previous" } });
+        expect(comHoje.series).toHaveLength(1);
+        expect(comHoje.series[0]).toMatchObject({ day: "2026-12-14", partial: true, investCents: 1 });
+        expect(comHoje.includesPartial).toBe(true);
+        expect(comHoje.account!.period.partialDays).toBe(1);
+        // a base das regras (7 dias completos) não muda por causa do dia parcial
+        expect(comHoje.ads[0]!.last7.investCents).toBe(7 * 10_000);
     });
     it("pedidos de um dia que não foram importados deixam o TACOS vazio, não zero", async () => {
         const deps = { listOrderLines: async () => [], listStats: async () => [] };
@@ -170,5 +178,74 @@ describe("buildPlan", () => {
             }) as never;
         const plan = buildPlan([ad("B", "scale_candidate"), ad("A", "below_breakeven")]);
         expect(plan.map((p) => [p.n, p.adKey, p.kind])).toEqual([[1, "A", "raise_target"], [2, "B", "scale"]]);
+    });
+});
+
+
+describe("período livre e comparação", () => {
+    const rows = span("2026-11-01", 60, "Kit 12"); // 01/11 a 30/12
+
+    it("shiftMonth e comparePeriod: mesmo dia do mês anterior, com ajuste de fim de mês", () => {
+        expect(shiftMonth("2026-12-15", -1)).toBe("2026-11-15");
+        expect(shiftMonth("2026-03-31", -1)).toBe("2026-02-28");
+        expect(shiftMonth("2028-03-31", -1)).toBe("2028-02-29");
+        expect(shiftMonth("2026-01-10", -1)).toBe("2025-12-10");
+        expect(comparePeriod("2026-12-08", "2026-12-14", "previous")).toEqual({ from: "2026-12-01", to: "2026-12-07" });
+        expect(comparePeriod("2026-12-14", "2026-12-14", "previous")).toEqual({ from: "2026-12-13", to: "2026-12-13" });
+        expect(comparePeriod("2026-12-01", "2026-12-15", "month")).toEqual({ from: "2026-11-01", to: "2026-11-15" });
+        expect(comparePeriod("2026-12-01", "2026-12-15", "none")).toBeNull();
+        expect(daysBetween("2026-12-01", "2026-12-31")).toBe(31);
+        expect(eachDay("2026-12-30", "2027-01-02")).toEqual(["2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02"]);
+    });
+    it("30 dias com comparação do período anterior: mesma quantidade de dias nos dois lados", async () => {
+        const result = await build(rows, { period: { from: "2026-12-01", to: "2026-12-30", compare: "previous" } });
+        expect(result.period).toEqual({ from: "2026-12-01", to: "2026-12-30", days: 30 });
+        expect(result.compare).toEqual({ from: "2026-11-01", to: "2026-11-30", mode: "previous" });
+        expect(result.series).toHaveLength(30);
+        expect(result.compareSeries).toHaveLength(30);
+        expect(result.account!.period.days).toBe(30);
+        expect(result.account!.compare!.days).toBe(30);
+        expect(result.account!.period.investCents).toBe(30 * 10_000);
+        expect(result.account!.compare!.investCents).toBe(30 * 10_000);
+    });
+    it("comparar com o mesmo trecho do mês anterior e sem comparação", async () => {
+        const month = await build(rows, { period: { from: "2026-12-01", to: "2026-12-10", compare: "month" } });
+        expect(month.compare).toMatchObject({ from: "2026-11-01", to: "2026-11-10", mode: "month" });
+        const none = await build(rows, { period: { from: "2026-12-01", to: "2026-12-10", compare: "none" } });
+        expect(none.compare).toBeNull();
+        expect(none.account!.compare).toBeNull();
+        expect(none.compareSeries).toEqual([]);
+    });
+    it("dia sem Ads importado no período aparece como 'sem dado' (null), nunca como zero", async () => {
+        const gap = rows.filter((r) => r.day !== "2026-12-05");
+        const result = await build(gap, { period: { from: "2026-12-03", to: "2026-12-07", compare: "none" } });
+        const missing = result.series.find((point) => point.day === "2026-12-05")!;
+        expect(missing).toMatchObject({ hasData: false, investCents: null, adsRevenueCents: null, roas: null, tacos: null });
+        expect(result.account!.period.days).toBe(4);
+        expect(result.ads[0]!.daily.find((point) => point.day === "2026-12-05")).toMatchObject({ investCents: null, roas: null });
+    });
+    it("hoje sem nenhum dado: período vazio com números nulos, sem quebrar", async () => {
+        const result = await build(rows, { period: { from: "2026-12-31", to: "2026-12-31", compare: "previous" } });
+        expect(result.empty).toBe(false);
+        expect(result.account!.period).toMatchObject({ days: 0, investCents: 0, roas: null, acos: null, tacos: null });
+        expect(result.series).toEqual([expect.objectContaining({ day: "2026-12-31", hasData: false, investCents: null })]);
+    });
+    it("período invertido ou maior que 366 dias não é calculado", async () => {
+        expect((await build(rows, { period: { from: "2026-12-10", to: "2026-12-01" } })).empty).toBe(true);
+        expect((await build(rows, { period: { from: "2025-01-01", to: "2026-12-30" } })).empty).toBe(true);
+    });
+    it("por anúncio: série diária, período e comparação, e lucro do período só com custo", async () => {
+        const result = await build(rows, { map: { "Kit 12": "MLB1" }, price: 10_000, period: { from: "2026-12-01", to: "2026-12-07", compare: "previous" } });
+        const ad = result.ads[0]!;
+        expect(ad.daily).toHaveLength(7);
+        expect(ad.period.investCents).toBe(7 * 10_000);
+        expect(ad.comparePeriod!.investCents).toBe(7 * 10_000);
+        expect(ad.profitPeriodAfterAdsCents).toBe(2800 * 5 * 7 - 10_000 * 7);
+    });
+    it("os sinais e o plano usam sempre os 7 dias completos, mesmo com outro período na tela", async () => {
+        const a = await build(rows, { map: { "Kit 12": "MLB1" }, price: 10_000, period: { from: "2026-12-29", to: "2026-12-30" } });
+        const b = await build(rows, { map: { "Kit 12": "MLB1" }, price: 10_000, period: { from: "2026-11-01", to: "2026-12-30" } });
+        expect(a.plan).toEqual(b.plan);
+        expect(a.ads[0]!.signals).toEqual(b.ads[0]!.signals);
     });
 });

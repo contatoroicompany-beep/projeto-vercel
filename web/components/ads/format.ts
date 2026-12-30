@@ -16,3 +16,7 @@ export function deltaFraction(current: number | null, previous: number | null): 
 
 export const MONTHS_PT = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
 export const monthName = (key: string) => `${MONTHS_PT[Number(key.slice(5, 7)) - 1] ?? key} de ${key.slice(0, 4)}`;
+
+export const signedPct = (fraction: number | null) =>
+    fraction === null ? "—" : `${fraction > 0 ? "+" : ""}${(fraction * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`;
+export const weekdayShort = (iso: string) => new Date(`${iso}T12:00:00`).toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "");

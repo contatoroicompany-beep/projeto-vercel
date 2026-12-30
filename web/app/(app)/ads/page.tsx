@@ -3,19 +3,23 @@ import Link from "next/link";
 import { FileSpreadsheet, Megaphone } from "lucide-react";
 import { getAdsAdjustments, getAdsDaily, getAdsImports, getAdsOverview } from "@/lib/api-client";
 import { requireApiConfig, settle } from "@/lib/server/api";
+import { parsePeriodParams, periodLabel, periodQuery, resolvePreset, todayInSaoPaulo } from "@/lib/ads/periods";
 import { AdsAdjustments } from "@/components/ads/ads-adjustments";
-import { AdsCharts } from "@/components/ads/ads-charts";
+import { AdsDashboard } from "@/components/ads/ads-dashboard";
 import { AdsHistory } from "@/components/ads/ads-history";
 import { AdsImport } from "@/components/ads/ads-import";
-import { AdsKpis } from "@/components/ads/ads-kpis";
+import { PeriodBar } from "@/components/ads/period-bar";
 import { AdsPlan } from "@/components/ads/ads-plan";
-import { AdsTable } from "@/components/ads/ads-table";
 import { longDay } from "@/components/ads/format";
-import { RoasVsBreakeven } from "@/components/ads/roas-vs-breakeven";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { cn } from "cn";
+
+function addDaysIso(day: string, delta: number): string {
+    const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+    return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
+}
 
 export const metadata: Metadata = { title: "Publicidade" };
 
@@ -35,7 +39,11 @@ export default async function AdsPage({ searchParams }: { searchParams: Promise<
     const one = (name: string) => (typeof params[name] === "string" ? (params[name] as string) : "");
     const tab: TabKey = TABS.some((item) => item.key === one("tab")) ? (one("tab") as TabKey) : "visao";
     const config = await requireApiConfig();
-    const [overview, imports] = await Promise.all([settle(getAdsOverview(config)), settle(getAdsImports(config))]);
+    const period = parsePeriodParams(params, todayInSaoPaulo());
+    const [overview, imports] = await Promise.all([
+        settle(getAdsOverview(config, { from: period.from, to: period.to, compare: period.compare })),
+        settle(getAdsImports(config)),
+    ]);
 
     const header = (
         <PageHeader
@@ -60,7 +68,7 @@ export default async function AdsPage({ searchParams }: { searchParams: Promise<
             {TABS.map((item) => (
                 <Link
                     key={item.key}
-                    href={`/ads?tab=${item.key}`}
+                    href={`/ads?${periodQuery(period, { tab: item.key })}`}
                     aria-current={tab === item.key ? "page" : undefined}
                     className={cn(
                         "-mb-px border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors",
@@ -115,44 +123,32 @@ export default async function AdsPage({ searchParams }: { searchParams: Promise<
     }
 
     let body: React.ReactNode;
-    if (tab === "visao") {
-        const top = overview.ads.flatMap((ad) => ad.signals.filter((signal) => signal.severity === "critical").map((signal) => ({ ad, signal }))).slice(0, 4);
+    if (tab === "visao" || tab === "anuncios") {
+        const noData = !!overview.account && overview.account.period.days === 0;
+        const fallback = overview.lastCompleteDay ? { from: resolvePreset("7d", addDaysIso(overview.lastCompleteDay, 1)).from, to: overview.lastCompleteDay } : null;
         body = (
-            <div className="space-y-6">
-                <AdsKpis overview={overview} />
-                <section className="rounded-xl border border-line bg-surface p-5 shadow-card">
-                    <div className="mb-3 flex items-center justify-between">
-                        <h2 className="text-[0.9375rem] font-semibold text-ink">O que o sistema vê hoje</h2>
-                        <Link href="/ads?tab=plano" className="text-sm font-medium text-brand-blue hover:underline">Ver o plano completo</Link>
+            <>
+                <PeriodBar
+                    period={period}
+                    tab={tab}
+                    compareLabel={overview.compare ? periodLabel(overview.compare.from, overview.compare.to) : null}
+                    includesPartial={overview.includesPartial}
+                    dataThrough={overview.range?.to ?? null}
+                />
+                {noData ? (
+                    <div className="mb-6 rounded-xl border border-line bg-warning-soft px-5 py-4 text-sm text-warning">
+                        <p className="font-semibold">Não há Publicidade importada neste período.</p>
+                        <p className="mt-0.5">Os dados vão até {overview.range ? periodLabel(overview.range.to, overview.range.to) : "—"}. O Ads entra no sistema no dia seguinte, pela importação da planilha.</p>
+                        {fallback ? (
+                            <Link href={`/ads?${periodQuery({ preset: "custom", from: fallback.from, to: fallback.to, compare: period.compare }, { tab })}`} className="mt-2 inline-block font-medium underline">
+                                Ver os últimos 7 dias com dados ({periodLabel(fallback.from, fallback.to)})
+                            </Link>
+                        ) : null}
                     </div>
-                    {top.length === 0 ? (
-                        <p className="text-sm text-ink-2">Nenhum anúncio com prejuízo ou corte pendente nos últimos 7 dias completos.</p>
-                    ) : (
-                        <ul className="space-y-2 text-sm">
-                            {top.map(({ ad, signal }) => (
-                                <li key={`${ad.adKey}-${signal.code}`} className="flex gap-2">
-                                    <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-danger" aria-hidden />
-                                    <span><strong className="text-ink">{ad.adKey}:</strong> <span className="text-ink-2">{signal.text}</span></span>
-                                </li>
-                            ))}
-                        </ul>
-                    )}
-                    {overview.unmappedAds.length > 0 ? (
-                        <p className="mt-3 rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">
-                            {overview.unmappedAds.length} anúncio(s) com gasto ainda sem vínculo com o código do Mercado Livre — sem isso não há ROAS de equilíbrio. Vincule na aba <Link href="/ads?tab=anuncios" className="font-medium underline">Anúncios</Link>.
-                        </p>
-                    ) : null}
-                </section>
-                <AdsCharts series={overview.series} />
-                <RoasVsBreakeven ads={overview.ads} />
-                <section>
-                    <h2 className="mb-3 text-[0.9375rem] font-semibold text-ink">Prioridades do plano</h2>
-                    <AdsPlan plan={overview.plan} limit={5} />
-                </section>
-            </div>
+                ) : null}
+                <AdsDashboard overview={overview} view={tab} />
+            </>
         );
-    } else if (tab === "anuncios") {
-        body = <AdsTable ads={overview.ads} />;
     } else if (tab === "plano") {
         body = (
             <div className="space-y-4">
