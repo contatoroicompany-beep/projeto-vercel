@@ -885,3 +885,104 @@ export const accountControls = pgTable(
             .defaultNow(),
     }
 );
+
+/** Publicidade: uma linha por anúncio por dia. Substitui a planilha de acompanhamento. */
+export const adsImports = pgTable(
+    "ads_imports", {
+        id: uuid("id").primaryKey().defaultRandom(),
+        userId: uuid("user_id").notNull().references(() => authUsers.id, { onDelete: "cascade" }),
+        filename: text("filename"),
+        rowsDaily: integer("rows_daily").notNull().default(0),
+        rowsAdjustments: integer("rows_adjustments").notNull().default(0),
+        summary: jsonb("summary"),
+        createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+        undoneAt: timestamp("undone_at", { withTimezone: true }),
+    }
+);
+
+export const adsDaily = pgTable(
+    "ads_daily", {
+        userId: uuid("user_id").notNull().references(() => authUsers.id, { onDelete: "cascade" }),
+        day: date("day").notNull(),
+        adKey: text("ad_key").notNull(),
+        campaign: text("campaign"),
+        roasTarget: numeric("roas_target", { precision: 6, scale: 2 }),
+        paused: boolean("paused").notNull().default(false),
+        keyword: text("keyword"),
+        page: integer("page"),
+        position: integer("position"),
+        investCents: integer("invest_cents").notNull().default(0),
+        revenueCents: integer("revenue_cents").notNull().default(0),
+        unitsAds: integer("units_ads").notNull().default(0),
+        unitsOrganic: integer("units_organic"),
+        marginCents: integer("margin_cents"),
+        note: text("note"),
+        source: text("source").notNull().default("import"),
+        isPartial: boolean("is_partial").notNull().default(false),
+        collectedAt: timestamp("collected_at", { withTimezone: true }).notNull().defaultNow(),
+        importId: uuid("import_id").references(() => adsImports.id, { onDelete: "set null" }),
+    },
+    (table) => [
+        unique("ads_daily_pk").on(table.userId, table.day, table.adKey),
+        index("ads_daily_user_day_idx").on(table.userId, table.day),
+    ]
+);
+
+export const adsDailyRevisions = pgTable(
+    "ads_daily_revisions", {
+        id: bigserial("id", { mode: "number" }).primaryKey(),
+        userId: uuid("user_id").notNull().references(() => authUsers.id, { onDelete: "cascade" }),
+        day: date("day").notNull(),
+        adKey: text("ad_key").notNull(),
+        campaign: text("campaign"),
+        roasTarget: numeric("roas_target", { precision: 6, scale: 2 }),
+        paused: boolean("paused").notNull().default(false),
+        keyword: text("keyword"),
+        page: integer("page"),
+        position: integer("position"),
+        investCents: integer("invest_cents").notNull(),
+        revenueCents: integer("revenue_cents").notNull(),
+        unitsAds: integer("units_ads").notNull(),
+        unitsOrganic: integer("units_organic"),
+        marginCents: integer("margin_cents"),
+        note: text("note"),
+        source: text("source").notNull(),
+        isPartial: boolean("is_partial").notNull(),
+        collectedAt: timestamp("collected_at", { withTimezone: true }).notNull(),
+        importId: uuid("import_id"),
+        revisedAt: timestamp("revised_at", { withTimezone: true }).notNull().defaultNow(),
+        revisedByImportId: uuid("revised_by_import_id"),
+    }
+);
+
+export const adsAdjustments = pgTable(
+    "ads_adjustments", {
+        userId: uuid("user_id").notNull().references(() => authUsers.id, { onDelete: "cascade" }),
+        code: text("code").notNull(),
+        day: date("day"),
+        target: text("target"),
+        change: text("change"),
+        hypothesis: text("hypothesis"),
+        expected: text("expected"),
+        rollback: text("rollback"),
+        beforeText: text("before_text"),
+        reviewOn: date("review_on"),
+        afterText: text("after_text"),
+        result: text("result"),
+        learning: text("learning"),
+        status: text("status"),
+        importId: uuid("import_id").references(() => adsImports.id, { onDelete: "set null" }),
+        updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [unique("ads_adjustments_pk").on(table.userId, table.code)]
+);
+
+export const adsAdMap = pgTable(
+    "ads_ad_map", {
+        userId: uuid("user_id").notNull().references(() => authUsers.id, { onDelete: "cascade" }),
+        adKey: text("ad_key").notNull(),
+        mlb: text("mlb").notNull(),
+        updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [unique("ads_ad_map_pk").on(table.userId, table.adKey)]
+);

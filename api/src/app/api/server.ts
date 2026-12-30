@@ -48,6 +48,9 @@ import { DrizzleQueueRepository } from "../../infra/db/repositories/drizzle-queu
 import { DrizzleAccountControlsRepository } from "../../infra/db/repositories/drizzle-account-controls-repository.js";
 import type { AccountControlsRepository } from "../../core/ports/account-controls-repository.js";
 import { registerControlsRoutes } from "./routes/controls.js";
+import { registerAdsRoutes } from "./routes/ads.js";
+import { DrizzleAdsRepository } from "../../infra/db/repositories/drizzle-ads-repository.js";
+import type { AdsRepository } from "../../core/ports/ads-repository.js";
 import { DrizzleAuditLogRepository } from "../../infra/db/repositories/drizzle-audit-log-repository.js";
 import { HttpMLApiClient } from "../../infra/ml/http-ml-api-client.js";
 import { HttpMLAuthTokenProvider } from "../../infra/ml/http-ml-auth-token-provider.js";
@@ -99,6 +102,7 @@ export interface ApiDeps extends EnqueueSweepDeps, BulkExitDeps {
     pickingRepository: PickingRepository;
     financeRepository: FinanceRepository;
     accountControlsRepository: AccountControlsRepository;
+    adsRepository: AdsRepository;
 }
 
 export interface ApiConfig {
@@ -190,6 +194,7 @@ export function buildServer(deps: ApiDeps, config: ApiConfig): FastifyInstance {
     registerListingSheetRoutes(app, deps, { getKey: config.getKey, issuer: config.issuer, audience: config.audience });
     registerOperationRoutes(app, deps, { getKey: config.getKey, issuer: config.issuer, audience: config.audience });
     registerAiRoutes(app, deps, { getKey: config.getKey, issuer: config.issuer, audience: config.audience });
+    registerAdsRoutes(app, deps, { getKey: config.getKey, issuer: config.issuer, audience: config.audience });
     registerControlsRoutes(app, deps, { getKey: config.getKey, issuer: config.issuer, audience: config.audience });
 
     app.setErrorHandler((err, _request, reply) => {
@@ -264,6 +269,7 @@ export function createApiDeps(): ApiDeps {
         financeRepository: new DrizzleFinanceRepository(db),
         auditLogRepository: new DrizzleAuditLogRepository(db),
         accountControlsRepository: new DrizzleAccountControlsRepository(db),
+        adsRepository: new DrizzleAdsRepository(db),
     };
     return deps;
 }

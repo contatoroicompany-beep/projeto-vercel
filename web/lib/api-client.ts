@@ -1080,3 +1080,195 @@ export async function stopAllControl(config: ApiClientConfig, reason?: string): 
 export async function resumeControl(config: ApiClientConfig): Promise<void> {
     await apiPost<unknown>("/controls/resume", {}, config);
 }
+
+// --- Publicidade (Mercado Ads) --------------------------------------------------------------
+
+export interface AdsWindowStats {
+    days: number;
+    investCents: number;
+    revenueCents: number;
+    unitsAds: number;
+    roas: number | null;
+    acos: number | null;
+}
+
+export interface AdsDaySeriesPoint {
+    day: string;
+    investCents: number;
+    adsRevenueCents: number;
+    unitsAds: number;
+    roas: number | null;
+    acos: number | null;
+    totalRevenueCents: number | null;
+    organicRevenueCents: number | null;
+    tacos: number | null;
+    partial: boolean;
+}
+
+export type AdsSignalCode =
+    | "below_breakeven" | "no_breakeven" | "cut_acos_35_3d" | "cut_spend_without_sale_7d"
+    | "scale_candidate" | "learning_lock" | "position_dropped" | "buying_ranking" | "stopped_spending";
+
+export interface AdsSignal {
+    code: AdsSignalCode;
+    severity: "critical" | "warning" | "info" | "good";
+    text: string;
+}
+
+export interface AdsAdSummary {
+    adKey: string;
+    mlb: string | null;
+    campaign: string | null;
+    roasTarget: number | null;
+    paused: boolean;
+    keyword: string | null;
+    last7: AdsWindowStats;
+    prev7: AdsWindowStats;
+    position: { current: number | null; page: number | null; delta7: number | null };
+    marginBeforeAds: number | null;
+    averagePriceCents: number | null;
+    unitProfitCents: number | null;
+    breakevenRoas: number | null;
+    breakevenAcos: number | null;
+    profit7AfterAdsCents: number | null;
+    daysSinceChange: number | null;
+    signals: AdsSignal[];
+}
+
+export interface AdsPlanItem {
+    n: number;
+    adKey: string;
+    kind: "raise_target" | "cut" | "scale" | "review_cost" | "watch";
+    severity: AdsSignal["severity"];
+    title: string;
+    reason: string;
+    locked: boolean;
+}
+
+export interface AdsMonthBlock {
+    key: string;
+    investCents: number;
+    adsRevenueCents: number;
+    totalRevenueCents: number | null;
+    tacos: number | null;
+}
+
+export interface AdsOverview {
+    empty: boolean;
+    range: { from: string; to: string } | null;
+    lastCompleteDay: string | null;
+    series: AdsDaySeriesPoint[];
+    account: {
+        last7: AdsWindowStats & { tacos: number | null; totalRevenueCents: number | null };
+        prev7: AdsWindowStats & { tacos: number | null; totalRevenueCents: number | null };
+        month: AdsMonthBlock;
+        prevMonth: AdsMonthBlock | null;
+    } | null;
+    ads: AdsAdSummary[];
+    plan: AdsPlanItem[];
+    unmappedAds: string[];
+}
+
+export interface AdsDayRowDto {
+    day: string;
+    adKey: string;
+    campaign: string | null;
+    roasTarget: number | null;
+    paused: boolean;
+    keyword: string | null;
+    page: number | null;
+    position: number | null;
+    investCents: number;
+    revenueCents: number;
+    unitsAds: number;
+    unitsOrganic: number | null;
+    marginCents: number | null;
+    note: string | null;
+    isPartial: boolean;
+}
+
+export interface AdsAdjustmentDto {
+    code: string;
+    day: string | null;
+    target: string | null;
+    change: string | null;
+    hypothesis: string | null;
+    expected: string | null;
+    rollback: string | null;
+    beforeText: string | null;
+    reviewOn: string | null;
+    afterText: string | null;
+    result: string | null;
+    learning: string | null;
+    status: string | null;
+}
+
+export interface AdsImportPreview {
+    totalRows: number;
+    invalid: { index: number; key: string; reason: string }[];
+    created: number;
+    changed: number;
+    unchanged: number;
+    duplicates: string[];
+    changes: { key: string; fields: string[]; before: Record<string, unknown>; after: Record<string, unknown> }[];
+    adjustmentsNew: number;
+    adjustmentsExisting: number;
+    range: { from: string; to: string } | null;
+    totals: { investCents: number; revenueCents: number };
+}
+
+export interface AdsImportRecord {
+    id: string;
+    filename: string | null;
+    rowsDaily: number;
+    rowsAdjustments: number;
+    summary: Record<string, unknown> | null;
+    createdAt: string;
+    undoneAt: string | null;
+}
+
+export async function getAdsOverview(config: ApiClientConfig): Promise<AdsOverview> {
+    return apiGet<AdsOverview>("/ads/overview", config);
+}
+
+export async function getAdsDaily(config: ApiClientConfig, range: { from?: string; to?: string } = {}): Promise<{ range: { from: string; to: string } | null; rows: AdsDayRowDto[] }> {
+    const params = new URLSearchParams();
+    if (range.from) params.set("from", range.from);
+    if (range.to) params.set("to", range.to);
+    const query = params.toString();
+    return apiGet(`/ads/daily${query ? `?${query}` : ""}`, config);
+}
+
+export async function getAdsAdjustments(config: ApiClientConfig): Promise<AdsAdjustmentDto[]> {
+    return apiGet<AdsAdjustmentDto[]>("/ads/adjustments", config);
+}
+
+export async function getAdsImports(config: ApiClientConfig): Promise<AdsImportRecord[]> {
+    return apiGet<AdsImportRecord[]>("/ads/imports", config);
+}
+
+export interface AdsImportBody {
+    filename?: string | null;
+    rows: AdsDayRowDto[];
+    adjustments: AdsAdjustmentDto[];
+}
+
+export async function previewAdsImport(config: ApiClientConfig, body: AdsImportBody): Promise<AdsImportPreview> {
+    return apiPost<AdsImportPreview>("/ads/import/preview", body, config);
+}
+
+export async function commitAdsImport(config: ApiClientConfig, body: AdsImportBody): Promise<{ importId: string; preview: AdsImportPreview }> {
+    return apiPost<{ importId: string; preview: AdsImportPreview }>("/ads/import/commit", body, config);
+}
+
+export async function undoAdsImport(config: ApiClientConfig, id: string): Promise<{ removed: number; restored: number }> {
+    return apiPost<{ removed: number; restored: number }>(`/ads/imports/${id}/undo`, {}, config);
+}
+
+export async function getAdsMap(config: ApiClientConfig): Promise<Record<string, string>> {
+    return apiGet<Record<string, string>>("/ads/map", config);
+}
+
+export async function setAdsMapping(config: ApiClientConfig, adKey: string, mlb: string | null): Promise<void> {
+    await apiPut<unknown>("/ads/map", { adKey, mlb }, config);
+}

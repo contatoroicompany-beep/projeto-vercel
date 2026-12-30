@@ -9,6 +9,7 @@ import {
     Layers,
     LayoutDashboard,
     LifeBuoy,
+    Megaphone,
     Package,
     Puzzle,
     Radar,
@@ -58,6 +59,10 @@ export const NAV_GROUPS: NavGroup[] = [
             { href: "/sweeps", label: "Varreduras", icon: Radar },
             { href: "/history", label: "Histórico", icon: History },
         ],
+    },
+    {
+        label: "Publicidade",
+        items: [{ href: "/ads", label: "Mercado Ads", icon: Megaphone }],
     },
     {
         label: "Financeiro",
