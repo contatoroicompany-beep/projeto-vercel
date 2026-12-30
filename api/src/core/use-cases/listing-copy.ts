@@ -1,4 +1,6 @@
-import { MLAccountNotLinkedError, MLApiError } from "../domain/errors.js";
+import type { AccountControlsRepository } from "../ports/account-controls-repository.js";
+import type { AuditLogRepository } from "../ports/audit-log-repository.js";
+import { OperationStoppedError, MLAccountNotLinkedError, MLApiError } from "../domain/errors.js";
 import type { AiUsageRepository } from "../ports/ai-usage-repository.js";
 import type { ListingCopySuggestion, ListingCopywriter } from "../ports/listing-copywriter.js";
 import type { MLAccountRepository } from "../ports/ml-account-repository.js";
@@ -28,6 +30,8 @@ export interface ListingCopyDeps {
     mlListingContentClient: MLListingContentClient;
     listingCopywriter: ListingCopywriter;
     aiUsageRepository: AiUsageRepository;
+    accountControlsRepository: Pick<AccountControlsRepository, "get">;
+    auditLogRepository: Pick<AuditLogRepository, "record">;
 }
 
 const MONTH = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit" });
@@ -105,6 +109,8 @@ export async function applyListingCopy(
     mlb: string,
     changes: { title?: string; description?: string; attributes?: { id: string; value: string }[] },
 ): Promise<ApplyListingCopyResult> {
+    // A parada geral vale para toda escrita na conta, inclusive título e descrição.
+    if ((await deps.accountControlsRepository.get(userId)).stopAll) throw new OperationStoppedError();
     const { accessToken } = await ownedListing(deps, userId, mlb);
     const run = async (wanted: boolean, write: () => Promise<void>): Promise<ApplyOutcome> => {
         if (!wanted) return { status: "skipped" };
@@ -117,9 +123,22 @@ export async function applyListingCopy(
         }
     };
     const client = deps.mlListingContentClient;
-    return {
+    const result = {
         title: await run(changes.title !== undefined, () => client.updateListing(accessToken, mlb, { title: changes.title! })),
         description: await run(changes.description !== undefined, () => client.updateDescription(accessToken, mlb, changes.description!)),
         attributes: await run(Boolean(changes.attributes?.length), () => client.updateListing(accessToken, mlb, { attributes: changes.attributes! })),
     };
+    // Auditoria: o que foi pedido e o que o Mercado Livre aceitou (quem, quando, o quê).
+    await deps.auditLogRepository.record({
+        userId,
+        sweepId: null,
+        scenarioId: null,
+        mlb,
+        branch: "upgrade",
+        action: "copy_applied",
+        reason: `title:${result.title.status},description:${result.description.status},attributes:${result.attributes.status}`,
+        request: { changes },
+        response: result,
+    });
+    return result;
 }

@@ -15,7 +15,6 @@ import type {
 } from "../domain/pricing.js";
 import { classify } from "../engine/classify.js";
 import { resolveProtection } from "./resolve-protection.js";
-import { evaluateAutoGate } from "../domain/auto-gate.js";
 import type { AccountControlsRepository } from "../ports/account-controls-repository.js";
 
 export interface ActOnProductInput {
@@ -57,6 +56,28 @@ type AuditErrorResponse = {
         mlErrorCode?: string;
     };
 };
+
+/** Alta máxima de preço numa entrada automática (seção 9.1). */
+const MAX_PRICE_RISE = 0.2;
+/** Sem troca automática nos últimos 7 dias no mesmo anúncio. */
+const RECENT_CHANGE_DAYS = 7;
+
+const JOINED_STATUSES = new Set(["started", "pending", "programmed"]);
+
+/** Relê as propostas do anúncio e confere que a promoção aparece como entrada de verdade. */
+async function confirmJoined(
+    deps: ActOnProductDeps,
+    accessToken: string,
+    mlb: string,
+    join: JoinPromotionInput,
+): Promise<boolean> {
+    const after = await deps.mlApiClient.getPromotionCandidates(accessToken, mlb);
+    return after.some(
+        (candidate) =>
+            (candidate.id === join.promotionId || ("refId" in candidate && candidate.refId === join.promotionId)) &&
+            JOINED_STATUSES.has(candidate.status),
+    );
+}
 
 export async function actOnProduct(
     input: ActOnProductInput,
@@ -113,6 +134,7 @@ export async function actOnProduct(
     let auto = 0;
     let pending = 0;
     let skip = 0;
+    let enteredPriceThisRun = false;
 
     for (const candidate of candidates) {
         const decision = classify(candidate, pricingResult);
@@ -163,14 +185,7 @@ export async function actOnProduct(
             );
         }
 
-        // Trava de escrita: automático desligado, parada geral ou limite diário. Lê de novo a
-        // cada entrada, para a parada valer na hora, e vira sugestão para aprovação manual.
-        const controls = await deps.accountControlsRepository.get(input.userId);
-        const doneToday = controls.autoEnabled && !controls.stopAll
-            ? await deps.accountControlsRepository.countAutoToday(input.userId)
-            : 0;
-        const gate = evaluateAutoGate(controls, doneToday);
-        if (!gate.allowed) {
+        const holdForApproval = async (reason: string) => {
             pending++;
             await deps.auditLogRepository.record({
                 userId: input.userId,
@@ -179,19 +194,60 @@ export async function actOnProduct(
                 mlb: input.mlb,
                 branch: "pending",
                 action: "pending_review",
-                reason: gate.reason,
+                reason,
                 request: requestPayload,
                 response: null,
             });
+        };
+
+        // Condições da entrada automática (seção 9.1 do prompt), antes de gastar uma vaga do dia.
+        if (decision.payload.kind === "price") {
+            if (enteredPriceThisRun) {
+                // A 2ª proposta seria avaliada com o preço antigo: no máximo uma de preço por rodada.
+                await holdForApproval("one_price_promotion_per_run");
+                continue;
+            }
+            if (decision.payload.dealPrice > Math.floor(item.price * (1 + MAX_PRICE_RISE))) {
+                await holdForApproval("price_rise_above_cap");
+                continue;
+            }
+        }
+        if (await deps.auditLogRepository.hasRecentChange(input.userId, input.mlb, RECENT_CHANGE_DAYS)) {
+            await holdForApproval("changed_in_last_7_days");
+            continue;
+        }
+
+        // Trava de escrita: reserva atômica de uma vaga (automático ligado, sem parada geral, abaixo
+        // do limite). Lê o estado a cada entrada, então a parada vale na hora.
+        const gate = await deps.accountControlsRepository.reserveAuto(input.userId);
+        if (!gate.allowed) {
+            await holdForApproval(gate.reason);
             continue;
         }
         try {
-            const joinResult = await deps.mlApiClient.joinPromotion(
-                accessToken,
-                input.mlb,
-                decision.payload,
-            );
+            const joinResult = await deps.mlApiClient.joinPromotion(accessToken, input.mlb, decision.payload);
+
+            // Escrita conferida: relê no Mercado Livre e só então marca como aplicada.
+            const confirmed = await confirmJoined(deps, accessToken, input.mlb, decision.payload);
+            if (!confirmed) {
+                // A vaga fica gasta (a entrada pode ter acontecido). Pessoa confere.
+                pending++;
+                await deps.auditLogRepository.record({
+                    userId: input.userId,
+                    sweepId: input.sweepId,
+                    scenarioId: input.scenarioId,
+                    mlb: input.mlb,
+                    branch: "pending",
+                    action: "pending_review",
+                    reason: "join_not_confirmed",
+                    request: requestPayload,
+                    response: joinResult,
+                });
+                continue;
+            }
+
             auto++;
+            if (decision.payload.kind === "price") enteredPriceThisRun = true;
             await deps.auditLogRepository.record({
                 userId: input.userId,
                 sweepId: input.sweepId,
@@ -205,8 +261,11 @@ export async function actOnProduct(
             });
         } catch (err) {
             if (!(err instanceof MLApiError)) {
+                // Não sabemos se entrou: a vaga fica gasta e o erro sobe.
                 throw err;
             }
+            // O Mercado Livre recusou: nada entrou, devolve a vaga.
+            await deps.accountControlsRepository.releaseAuto(input.userId);
             const errorResponse: AuditErrorResponse = {
                 error: {
                     message: err.message,

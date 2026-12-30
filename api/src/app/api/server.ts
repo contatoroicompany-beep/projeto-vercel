@@ -11,6 +11,7 @@ import {
     MLApiError,
     MLAuthError,
     OAuthStateError,
+    OperationStoppedError,
 } from "../../core/domain/errors.js";
 import type { EnqueueSweepDeps } from "../../core/use-cases/enqueue-sweep.js";
 import type { BulkExitDeps } from "../../core/use-cases/bulk-exit-dry-run.js";
@@ -194,6 +195,9 @@ export function buildServer(deps: ApiDeps, config: ApiConfig): FastifyInstance {
     app.setErrorHandler((err, _request, reply) => {
         if (err instanceof AuthenticationError) {
             return reply.status(401).send({ error: err.message });
+        }
+        if (err instanceof OperationStoppedError) {
+            return reply.status(423).send({ error: "stopped" });
         }
         if (err instanceof OAuthStateError) {
             return reply.status(400).send({ error: err.message });

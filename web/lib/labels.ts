@@ -34,6 +34,8 @@ export function actionStatus(action: ActionLogAction): StatusKind {
         case "dry_run_exit":
             return "skipped";
         case "exit_confirmed":
+        case "copy_applied":
+        case "controls_changed":
             return "completed";
         case "upgrade_failed":
         case "enter_auto_failed":
@@ -52,9 +54,15 @@ export const ACTION_LABELS: Record<ActionLogAction, string> = {
     dry_run_exit: "Simulação de saída",
     exit_confirmed: "Saiu da promoção",
     exit_failed: "Falha ao sair",
+    copy_applied: "Título e descrição aplicados",
+    controls_changed: "Controle de automação alterado",
 };
 
 const EXTRA_REASONS: Record<string, string> = {
+    auto_on: "Entrada automática ligada.",
+    auto_off: "Entrada automática desligada.",
+    stop_all: "Parada geral ligada.",
+    resume: "Parada geral retomada (automático segue desligado).",
     product_cost_not_found: "Custo do produto não informado.",
     pricing_parameters_not_found: "Nenhum parâmetro de margem cadastrado para este anúncio.",
     ml_credibility: "O Mercado Livre recusou o preço promocional por credibilidade de desconto.",

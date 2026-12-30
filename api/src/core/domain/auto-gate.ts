@@ -10,6 +10,8 @@ export interface AccountControls {
     stoppedAt: Date | null;
     stoppedReason: string | null;
     updatedAt: Date | null;
+    /** Vagas já reservadas hoje (só vale se `autoCountDay` for hoje). */
+    autoToday: number;
 }
 
 export const DEFAULT_DAILY_LIMIT = 20;
@@ -21,6 +23,7 @@ export const DEFAULT_CONTROLS: AccountControls = {
     stoppedAt: null,
     stoppedReason: null,
     updatedAt: null,
+    autoToday: 0,
 };
 
 export type AutoGateReason = "stopped" | "auto_disabled" | "daily_limit_reached";

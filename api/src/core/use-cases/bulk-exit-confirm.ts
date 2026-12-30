@@ -1,7 +1,7 @@
 import { tokenForItem } from "../ports/ml-auth-token-provider.js";
 import type { AnyCampaignType, PromotionCandidate } from "../domain/ml-promotions.js";
 import { resolveExitPlan } from "../domain/ml-promotions.js";
-import { MLApiError } from "../domain/errors.js";
+import { MLApiError, OperationStoppedError } from "../domain/errors.js";
 import type { BulkExitDeps, BulkExitInput } from "./bulk-exit-dry-run.js";
 
 export interface ExitResultItem {
@@ -23,6 +23,10 @@ export async function bulkExitConfirm(
     input: BulkExitInput,
     deps: BulkExitDeps,
 ): Promise<BulkExitConfirmResult> {
+    // A parada geral vale para toda escrita na conta, não só para o automático.
+    if ((await deps.accountControlsRepository.get(input.userId)).stopAll) {
+        throw new OperationStoppedError();
+    }
 
     const items: ExitResultItem[] = [];
     const unreachable: string[] = [];

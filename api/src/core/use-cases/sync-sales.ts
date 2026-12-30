@@ -111,8 +111,13 @@ export async function syncSales(
         let freightPending = 0;
         if (ordersCaughtUp) {
             freightPending = await deps.salesRepository.countShipmentsToPrice(userId);
+            // Envios que o Mercado Livre não soube precificar agora: ficam SEM frete (nunca R$ 0) e
+            // aparecem como "falta frete" no lucro. Voltam a ser tentados na próxima sincronização.
+            const unpriced = new Set<string>();
+            const priced = new Set<string>();
             freight: while (freightPending > 0 && now() < deadline) {
-                const shipments = await deps.salesRepository.listShipmentsToPrice(userId, FREIGHT_BATCH);
+                const listed = await deps.salesRepository.listShipmentsToPrice(userId, FREIGHT_BATCH);
+                const shipments = listed.filter((shipment) => !unpriced.has(shipment.shipmentId));
                 if (shipments.length === 0) break;
                 for (let start = 0; start < shipments.length; start += FREIGHT_CONCURRENCY) {
                     if (now() >= deadline) break freight;
@@ -129,12 +134,16 @@ export async function syncSales(
                                     if (error instanceof MLApiError) return null;
                                     throw error;
                                 });
-                            const perUnit = cost === null || shipment.units === 0 ? 0 : Math.round(cost / shipment.units);
-                            await deps.salesRepository.setShipmentFreight(userId, shipment.shipmentId, toCents(perUnit));
+                            if (cost === null || shipment.units === 0) {
+                                unpriced.add(shipment.shipmentId);
+                                return;
+                            }
+                            await deps.salesRepository.setShipmentFreight(userId, shipment.shipmentId, toCents(Math.round(cost / shipment.units)));
+                            priced.add(shipment.shipmentId);
                         }),
                     );
-                    shipmentsPriced += chunk.length;
-                    freightPending = Math.max(0, freightPending - chunk.length);
+                    shipmentsPriced = priced.size;
+                    freightPending = Math.max(0, freightPending - chunk.filter((shipment) => priced.has(shipment.shipmentId)).length);
                 }
             }
         }

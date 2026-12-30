@@ -49,10 +49,10 @@ export function classify(
             ) {
                 return { branch: "pending", reason: "price_candidate_missing_range" };
             }
-            if (candidate.type === "LIGHTNING" && (candidate.refId === undefined || candidate.stock === undefined)) {
-                return { branch: "pending", reason: "lightning_missing_ref_or_stock" };
+            if (candidate.type === "LIGHTNING" || candidate.type === "DOD") {
+                // Reservam estoque / exigem pausar para sair: sempre pedem aprovação (seção 9.1).
+                return { branch: "pending", reason: "requires_approval_type" };
             }
-
             const floor = Math.max(candidate.minDiscountedPrice, pricingResult.minSafePrice);
             if (floor > candidate.maxDiscountedPrice) {
                 return { branch: "skip", reason: "campaign_forces_discount_below_floor" };
@@ -66,7 +66,7 @@ export function classify(
                 },
                 pricingResult.minSafePrice,
             );
-            const promotionId = candidate.type === "LIGHTNING" ? candidate.refId! : candidate.id;
+            const promotionId = candidate.id;
             return {
                 branch: "auto",
                 reason: "price_deal_within_floor",

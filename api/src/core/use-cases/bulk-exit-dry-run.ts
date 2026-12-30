@@ -5,6 +5,7 @@ import type { AuditLogRepository } from "../ports/audit-log-repository.js";
 import { resolveExitPlan } from "../domain/ml-promotions.js";
 import type { ExitPlanItem, PromotionCandidate } from "../domain/ml-promotions.js";
 import { MLApiError } from "../domain/errors.js";
+import type { AccountControlsRepository } from "../ports/account-controls-repository.js";
 
 export interface BulkExitInput {
     userId: string;
@@ -15,6 +16,7 @@ export interface BulkExitDeps {
     mlAuthTokenProvider: MLAuthTokenProvider;
     mlApiClient: MLApiClient;
     auditLogRepository: AuditLogRepository;
+    accountControlsRepository: Pick<AccountControlsRepository, "get">;
 }
 
 export interface BulkExitDryRunResult {

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type {
     MlAccount,
@@ -114,5 +114,13 @@ export class DrizzleMLAccountRepository implements MLAccountRepository {
             .where(inArray(mlAccounts.userId, userIds));
 
         return new Set(rows.map((row) => row.userId));
+    }
+
+    async withRefreshLock<T>(userId: string, mlUserId: string, fn: () => Promise<T>): Promise<T> {
+        // Trava de transação no Postgres: solta sozinha no fim (ou se o processo cair).
+        return this.db.transaction(async (tx) => {
+            await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`ml-refresh:${userId}:${mlUserId}`}))`);
+            return fn();
+        });
     }
 }

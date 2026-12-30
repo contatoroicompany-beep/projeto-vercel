@@ -26,7 +26,9 @@ export type ActionLogAction =
     | "enter_auto_failed"
     | "dry_run_exit"
     | "exit_confirmed"
-    | "exit_failed";
+    | "exit_failed"
+    | "copy_applied"
+    | "controls_changed";
 
 export interface ActionLogRecord {
     id: number;
@@ -153,7 +155,12 @@ export type ClassifyReason =
     | "price_deal_within_floor"
     | "stopped"
     | "auto_disabled"
-    | "daily_limit_reached";
+    | "daily_limit_reached"
+    | "requires_approval_type"
+    | "price_rise_above_cap"
+    | "changed_in_last_7_days"
+    | "one_price_promotion_per_run"
+    | "join_not_confirmed";
 
 export type PricingPreview =
     | {

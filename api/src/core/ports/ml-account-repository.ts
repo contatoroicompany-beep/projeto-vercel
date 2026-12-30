@@ -40,4 +40,10 @@ export interface MLAccountRepository {
     setSalesSyncedThrough(userId: string, mlUserId: string, syncedThrough: Date | null): Promise<void>;
     // Returns the subset of the given users that have a linked account; does not decrypt tokens.
     listLinkedUserIds(userIds: string[]): Promise<Set<string>>;
+    /**
+     * Roda `fn` com uma trava exclusiva por conta do Mercado Livre (vale entre processos). A
+     * renovação do token precisa dela: o refresh_token é de uso único, e duas renovações ao mesmo
+     * tempo invalidam uma à outra.
+     */
+    withRefreshLock?<T>(userId: string, mlUserId: string, fn: () => Promise<T>): Promise<T>;
 }

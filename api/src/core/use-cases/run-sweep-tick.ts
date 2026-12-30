@@ -6,6 +6,8 @@ import { actOnProduct } from "./act-on-product.js";
 const BATCH_LIMIT = 15;
 const TIME_BUDGET_MS = 40_000;
 const THROTTLE_MS = 500;
+/** Um item "em andamento" há mais que isso é de uma execução que caiu. Bem acima do orçamento do tick. */
+const STALE_CLAIM_MS = 5 * 60 * 1000;
 
 export interface RunSweepTickDeps extends ActOnProductDeps {
     queueRepository: QueueRepository;
@@ -29,7 +31,7 @@ export async function runSweepTick(
     sweepId: string,
     deps: RunSweepTickDeps,
 ): Promise<RunSweepTickResult> {
-    await deps.queueRepository.requeueRemaining(sweepId);
+    await deps.queueRepository.requeueStale(sweepId, STALE_CLAIM_MS);
 
     const batch: QueueItem[] = await deps.queueRepository.claimBatch(sweepId, BATCH_LIMIT);
     if (batch.length === 0) {
@@ -41,14 +43,27 @@ export async function runSweepTick(
     const delta: SweepTotals = { auto: 0, pending: 0, skip: 0, failed: 0 };
     let processed = 0;
 
+    const unprocessed: number[] = [];
+    const stoppedUsers = new Map<string, boolean>();
     try {
         for (const item of batch) {
             if (Date.now() - startedAt >= TIME_BUDGET_MS) {
-                break;
+                unprocessed.push(item.id);
+                continue;
             }
-            // Parada geral: o que ainda está na fila não é processado; volta para a fila (abaixo).
-            if ((await deps.accountControlsRepository.get(item.userId)).stopAll) {
-                break;
+
+            // Parada geral: a conta parada não é processada. O item fica como "falhou: parada geral"
+            // (visível e refeito numa nova varredura) e as outras contas do lote seguem normalmente.
+            let stopped = stoppedUsers.get(item.userId);
+            if (stopped === undefined) {
+                stopped = (await deps.accountControlsRepository.get(item.userId)).stopAll;
+                stoppedUsers.set(item.userId, stopped);
+            }
+            if (stopped) {
+                await deps.queueRepository.markFailed(item.id, "held: parada geral");
+                delta.failed++;
+                processed++;
+                continue;
             }
 
             let result: ActOnProductResult | undefined;
@@ -83,11 +98,9 @@ export async function runSweepTick(
                 await sleep(THROTTLE_MS);
             }
         }
-
-        if (processed < batch.length) {
-            await deps.queueRepository.requeueRemaining(sweepId);
-        }
     } finally {
+        // Só devolve o que ESTE tick pegou e não processou; nunca mexe no que outro tick tem.
+        await deps.queueRepository.release(unprocessed);
         await deps.sweepRunRepository.incrementTotals(sweepId, delta);
     }
 

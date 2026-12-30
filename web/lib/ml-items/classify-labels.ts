@@ -20,4 +20,9 @@ export const CLASSIFY_REASON_LABELS: Record<ClassifyReason, string> = {
     stopped: "Parada geral ligada: nada entra sozinho",
     auto_disabled: "Automático desligado: aguardando sua aprovação",
     daily_limit_reached: "Limite diário de entradas automáticas atingido",
+    requires_approval_type: "Relâmpago e oferta do dia sempre pedem a sua aprovação",
+    price_rise_above_cap: "O preço subiria mais de 20%: precisa da sua aprovação",
+    changed_in_last_7_days: "Este anúncio já mudou nos últimos 7 dias: precisa da sua aprovação",
+    one_price_promotion_per_run: "Só uma promoção de preço entra por rodada: esta aguarda a sua aprovação",
+    join_not_confirmed: "O Mercado Livre não confirmou a entrada: confira o anúncio",
 };

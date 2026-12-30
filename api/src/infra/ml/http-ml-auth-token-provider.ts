@@ -1,5 +1,7 @@
+import { resilientFetch } from "./resilient-fetch.js";
 import { MLAccountNotLinkedError, MLAuthError } from "../../core/domain/errors.js";
 import type {
+    MlAccount,
     MlAccountTokens,
     MLAccountRepository,
 } from "../../core/ports/ml-account-repository.js";
@@ -24,32 +26,25 @@ export class HttpMLAuthTokenProvider implements MLAuthTokenProvider {
         this.baseUrl = config.baseUrl ?? DEFAULT_BASE_URL;
     }
 
-    // KNOWN RACE (accepted for this slice — see
-    // docs/superpowers/specs/2026-09-11-ml-api-client-design.md sec6 and ADR-0008):
-    // Mercado Livre's refresh_token is single-use and rotates on every renewal.
-    // Two concurrent calls to this method for the SAME userId that both see a
-    // near-expired token will race to refresh: whichever POST /oauth/token
-    // lands second is using a refresh_token the first call's success already
-    // invalidated, and fails. No mutex/single-flight is implemented here —
-    // today's only caller is a single worker reading one row per tick. A future
-    // concurrent caller (e.g. feat/queue-worker running more than one worker, or
-    // overlapping ticks) MUST account for this before relying on concurrent
-    // calls to this method for the same userId.
-    /** Listing → seller id, learned once per process: a listing never changes owner. */
-    private readonly itemOwners = new Map<string, string | null>();
+    /** Listing → seller id, learned once per process: a listing never changes owner. Só guarda respostas reais. */
+    private readonly itemOwners = new Map<string, string>();
 
     async getAccessTokenForItem(userId: string, mlb: string): Promise<string> {
-        if (!this.itemOwners.has(mlb)) {
+        let seller = this.itemOwners.get(mlb) ?? null;
+        if (seller === null) {
             // Public endpoint: the seller of any listing, no token needed.
-            const seller = await fetch(`${this.baseUrl}/items/${encodeURIComponent(mlb)}?attributes=seller_id`)
+            seller = await resilientFetch(`${this.baseUrl}/items/${encodeURIComponent(mlb)}?attributes=seller_id`)
                 .then(async (response) => (response.ok ? String(((await response.json()) as { seller_id?: number | string }).seller_id ?? "") || null : null))
                 .catch(() => null);
-            this.itemOwners.set(mlb, seller);
+            // Falha de rede não vira "sem dono" para sempre: só guarda quando o Mercado Livre respondeu.
+            if (seller !== null) this.itemOwners.set(mlb, seller);
         }
-        const seller = this.itemOwners.get(mlb) ?? null;
         const owned = seller ? await this.mlAccountRepository.getAccount(userId, seller) : null;
         return this.getValidAccessToken(userId, owned?.mlUserId);
     }
+
+    /** Renovações em andamento neste processo: chamadas iguais esperam a mesma renovação. */
+    private readonly inFlight = new Map<string, Promise<string>>();
 
     async getValidAccessToken(userId: string, mlUserId?: string): Promise<string> {
         const account = await this.mlAccountRepository.getAccount(userId, mlUserId);
@@ -57,16 +52,45 @@ export class HttpMLAuthTokenProvider implements MLAuthTokenProvider {
             throw new MLAccountNotLinkedError(`no ML account linked for user ${userId}`);
         }
 
-        if (account.expiresAt.getTime() - EXPIRY_SKEW_MS > Date.now()) {
+        if (this.isFresh(account.expiresAt)) {
             return account.accessToken;
         }
 
+        const key = `${userId}:${account.mlUserId}`;
+        const running = this.inFlight.get(key);
+        if (running) return running;
+        const refresh = this.refreshLocked(userId, account.mlUserId).finally(() => this.inFlight.delete(key));
+        this.inFlight.set(key, refresh);
+        return refresh;
+    }
+
+    private isFresh(expiresAt: Date): boolean {
+        return expiresAt.getTime() - EXPIRY_SKEW_MS > Date.now();
+    }
+
+    /** Renova sob trava entre processos e relê a conta: outra instância pode já ter renovado. */
+    private async refreshLocked(userId: string, mlUserId: string): Promise<string> {
+        const run = async (): Promise<string> => {
+            const account = await this.mlAccountRepository.getAccount(userId, mlUserId);
+            if (!account) {
+                throw new MLAccountNotLinkedError(`no ML account linked for user ${userId}`);
+            }
+            if (this.isFresh(account.expiresAt)) {
+                return account.accessToken;
+            }
+            return this.refresh(userId, account);
+        };
+        const lock = this.mlAccountRepository.withRefreshLock?.bind(this.mlAccountRepository);
+        return lock ? lock(userId, mlUserId, run) : run();
+    }
+
+    private async refresh(userId: string, account: MlAccount): Promise<string> {
         const credential = await this.mlCredentialsRepository.getCredential(userId, account.credentialId);
         if (!credential) {
             throw new MLAuthError(`ML credential ${account.credentialId} not found for user ${userId}`);
         }
 
-        const response = await fetch(`${this.baseUrl}/oauth/token`, {
+        const response = await resilientFetch(`${this.baseUrl}/oauth/token`, {
             method: "POST",
             headers: {
                 "Content-Type": "application/x-www-form-urlencoded",
@@ -96,6 +120,7 @@ export class HttpMLAuthTokenProvider implements MLAuthTokenProvider {
             refreshToken: body.refresh_token,
             expiresAt: new Date(Date.now() + body.expires_in * 1000),
         };
+        // O novo refresh_token é gravado ANTES de soltar a trava: quem esperava já lê o novo.
         await this.mlAccountRepository.updateTokens(userId, tokens, account.mlUserId);
 
         return tokens.accessToken;

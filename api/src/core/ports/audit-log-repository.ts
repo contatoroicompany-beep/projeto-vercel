@@ -9,7 +9,9 @@ export type ActionLogAction =
     | "enter_auto_failed"
     | "dry_run_exit"
     | "exit_confirmed"
-    | "exit_failed";
+    | "exit_failed"
+    | "copy_applied"
+    | "controls_changed";
 
 export interface ActionLogEntry {
     userId: string;
@@ -31,4 +33,6 @@ export interface ActionLogRecord extends ActionLogEntry {
 export interface AuditLogRepository {
     record(entry: ActionLogEntry): Promise<void>;
     listForUser(userId: string, limit: number): Promise<ActionLogRecord[]>;
+    /** Houve entrada automática, subida de plano ou saída confirmada neste anúncio nos últimos `days` dias? */
+    hasRecentChange(userId: string, mlb: string, days: number): Promise<boolean>;
 }

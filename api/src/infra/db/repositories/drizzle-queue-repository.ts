@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, lt, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Pool } from "pg";
 import type {
@@ -78,17 +78,22 @@ export class DrizzleQueueRepository implements QueueRepository {
             .where(eq(sweepQueue.id, id));
     }
 
-    async requeueRemaining(sweepId: string): Promise<number> {
+    async requeueStale(sweepId: string, olderThanMs: number): Promise<number> {
+        const cutoff = new Date(Date.now() - olderThanMs);
         const requeued = await this.db
             .update(sweepQueue)
             .set({ status: "pending", claimedAt: null, updatedAt: new Date() })
-            .where(
-                and(
-                    eq(sweepQueue.sweepId, sweepId),
-                    eq(sweepQueue.status, "running"),
-                ),
-            )
+            .where(and(eq(sweepQueue.sweepId, sweepId), eq(sweepQueue.status, "running"), lt(sweepQueue.claimedAt, cutoff)))
             .returning({ id: sweepQueue.id });
         return requeued.length;
+    }
+
+    async release(ids: number[]): Promise<void> {
+        if (ids.length === 0) return;
+        await this.db
+            .update(sweepQueue)
+            .set({ status: "pending", claimedAt: null, updatedAt: new Date() })
+            // Só o que ainda está "em andamento": nunca desfaz um item já concluído.
+            .where(and(inArray(sweepQueue.id, ids), eq(sweepQueue.status, "running")));
     }
 }

@@ -1,3 +1,4 @@
+import { resilientFetch } from "./resilient-fetch.js";
 import type { CategoryAttribute, ListingContent, MLListingContentClient } from "../../core/ports/ml-listing-content-client.js";
 import { env } from "../../config/env.js";
 import { MLApiError } from "../../core/domain/errors.js";
@@ -133,7 +134,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
         const url = this.buildUrl(`/items/${mlb}`, {
             attributes: "title,price,available_quantity,status",
         });
-        const response = await fetch(url, { headers: this.authHeaders(accessToken) });
+        const response = await resilientFetch(url, { headers: this.authHeaders(accessToken) });
         if (!response.ok) {
             throw await this.toApiError(response, mlb);
         }
@@ -157,7 +158,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
         mlb: string,
     ): Promise<PromotionCandidate[]> {
         const url = this.buildUrl(`/seller-promotions/items/${mlb}`, {});
-        const response = await fetch(url, { headers: this.authHeaders(accessToken) });
+        const response = await resilientFetch(url, { headers: this.authHeaders(accessToken) });
         if (!response.ok) {
             throw await this.toApiError(response, mlb);
         }
@@ -178,7 +179,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
         input: JoinPromotionInput,
     ): Promise<{ offerId: string }> {
         const url = this.buildUrl(`/seller-promotions/items/${mlb}`, {});
-        const response = await fetch(url, {
+        const response = await resilientFetch(url, {
             method: "POST",
             headers: {
                 ...this.authHeaders(accessToken),
@@ -202,7 +203,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
             promotion_id: input.promotionId,
             promotion_type: input.promotionType,
         });
-        const response = await fetch(url, {
+        const response = await resilientFetch(url, {
             method: "DELETE",
             headers: this.authHeaders(accessToken),
         });
@@ -224,7 +225,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
             offset: String(page.offset),
             limit: String(page.limit),
         });
-        const response = await fetch(url, { headers: this.authHeaders(accessToken) });
+        const response = await resilientFetch(url, { headers: this.authHeaders(accessToken) });
         if (!response.ok) {
             throw await this.toApiError(response, `user:${mlUserId}`);
         }
@@ -240,7 +241,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
             return [];
         }
         const url = this.buildUrl("/items", { ids: ids.join(","), attributes: LISTING_ATTRIBUTES });
-        const response = await fetch(url, { headers: this.authHeaders(accessToken) });
+        const response = await resilientFetch(url, { headers: this.authHeaders(accessToken) });
         if (!response.ok) {
             throw await this.toApiError(response, ids.join(","));
         }
@@ -278,7 +279,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
             offset: String(query.offset),
             limit: String(query.limit),
         });
-        const response = await fetch(url, { headers: this.authHeaders(accessToken) });
+        const response = await resilientFetch(url, { headers: this.authHeaders(accessToken) });
         if (!response.ok) {
             throw await this.toApiError(response, `orders:${sellerId}`);
         }
@@ -293,7 +294,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
 
     async getShipmentSellerCost(accessToken: string, shipmentId: string): Promise<Cents | null> {
         const url = this.buildUrl(`/shipments/${encodeURIComponent(shipmentId)}/costs`, {});
-        const response = await fetch(url, {
+        const response = await resilientFetch(url, {
             headers: { ...this.authHeaders(accessToken), "x-format-new": "true" },
         });
         if (!response.ok) {
@@ -306,7 +307,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
 
     async getOrder(accessToken: string, orderId: string): Promise<MLOrder> {
         const url = this.buildUrl(`/orders/${encodeURIComponent(orderId)}`, {});
-        const response = await fetch(url, { headers: this.authHeaders(accessToken) });
+        const response = await resilientFetch(url, { headers: this.authHeaders(accessToken) });
         if (!response.ok) {
             throw await this.toApiError(response, `order:${orderId}`);
         }
@@ -319,7 +320,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
 
     async getShipment(accessToken: string, shipmentId: string): Promise<MLShipment> {
         const url = this.buildUrl(`/shipments/${encodeURIComponent(shipmentId)}`, {});
-        const response = await fetch(url, { headers: { ...this.authHeaders(accessToken), "x-format-new": "true" } });
+        const response = await resilientFetch(url, { headers: { ...this.authHeaders(accessToken), "x-format-new": "true" } });
         if (!response.ok) {
             throw await this.toApiError(response, `shipment:${shipmentId}`);
         }
@@ -345,7 +346,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
         format: LabelFormat,
     ): Promise<{ contentType: string; body: Buffer }> {
         const url = this.buildUrl("/shipment_labels", { shipment_ids: shipmentId, response_type: format });
-        const response = await fetch(url, { headers: this.authHeaders(accessToken) });
+        const response = await resilientFetch(url, { headers: this.authHeaders(accessToken) });
         if (!response.ok) {
             throw await this.toApiError(response, `label:${shipmentId}`);
         }
@@ -361,7 +362,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
             listing_type_id: listingType,
             category_id: categoryId,
         });
-        const response = await fetch(url);
+        const response = await resilientFetch(url);
         if (!response.ok) {
             throw await this.toApiError(response, `listing_prices:${categoryId}`);
         }
@@ -375,7 +376,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
 
     async getCategoryPath(categoryId: string): Promise<string> {
         const url = this.buildUrl(`/categories/${encodeURIComponent(categoryId)}`, {});
-        const response = await fetch(url);
+        const response = await resilientFetch(url);
         if (!response.ok) {
             throw await this.toApiError(response, `category:${categoryId}`);
         }
@@ -432,8 +433,8 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
 
     async getListingContent(accessToken: string, mlb: string): Promise<ListingContent> {
         const [itemResponse, descriptionResponse] = await Promise.all([
-            fetch(this.buildUrl(`/items/${encodeURIComponent(mlb)}`, {}), { headers: this.authHeaders(accessToken) }),
-            fetch(this.buildUrl(`/items/${encodeURIComponent(mlb)}/description`, {}), { headers: this.authHeaders(accessToken) }),
+            resilientFetch(this.buildUrl(`/items/${encodeURIComponent(mlb)}`, {}), { headers: this.authHeaders(accessToken) }),
+            resilientFetch(this.buildUrl(`/items/${encodeURIComponent(mlb)}/description`, {}), { headers: this.authHeaders(accessToken) }),
         ]);
         if (!itemResponse.ok) {
             throw await this.toApiError(itemResponse, mlb);
@@ -470,7 +471,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
     }
 
     async getCategoryAttributes(categoryId: string): Promise<CategoryAttribute[]> {
-        const response = await fetch(this.buildUrl(`/categories/${encodeURIComponent(categoryId)}/attributes`, {}));
+        const response = await resilientFetch(this.buildUrl(`/categories/${encodeURIComponent(categoryId)}/attributes`, {}));
         if (!response.ok) {
             throw await this.toApiError(response, `category:${categoryId}`);
         }
@@ -497,7 +498,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
         const body: Record<string, unknown> = {};
         if (patch.title !== undefined) body.title = patch.title;
         if (patch.attributes?.length) body.attributes = patch.attributes.map((attribute) => ({ id: attribute.id, value_name: attribute.value }));
-        const response = await fetch(this.buildUrl(`/items/${encodeURIComponent(mlb)}`, {}), {
+        const response = await resilientFetch(this.buildUrl(`/items/${encodeURIComponent(mlb)}`, {}), {
             method: "PUT",
             headers: { ...this.authHeaders(accessToken), "Content-Type": "application/json" },
             body: JSON.stringify(body),
@@ -508,7 +509,7 @@ export class HttpMLApiClient implements MLApiClient, MLListingsClient, MLOrdersC
     }
 
     async updateDescription(accessToken: string, mlb: string, plainText: string): Promise<void> {
-        const response = await fetch(this.buildUrl(`/items/${encodeURIComponent(mlb)}/description`, { api_version: "2" }), {
+        const response = await resilientFetch(this.buildUrl(`/items/${encodeURIComponent(mlb)}/description`, { api_version: "2" }), {
             method: "PUT",
             headers: { ...this.authHeaders(accessToken), "Content-Type": "application/json" },
             body: JSON.stringify({ plain_text: plainText }),

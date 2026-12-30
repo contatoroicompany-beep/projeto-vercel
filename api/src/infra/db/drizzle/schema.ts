@@ -872,6 +872,14 @@ export const accountControls = pgTable(
 
         stoppedReason: text("stopped_reason"),
 
+        // Vagas de entrada automática já reservadas no dia (fuso de São Paulo). A reserva é
+        // atômica: duas varreduras juntas nunca passam do limite.
+        autoCount: integer("auto_count")
+            .notNull()
+            .default(0),
+
+        autoCountDay: date("auto_count_day"),
+
         updatedAt: timestamp("updated_at", { withTimezone: true })
             .notNull()
             .defaultNow(),

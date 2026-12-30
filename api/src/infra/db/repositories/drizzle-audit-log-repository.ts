@@ -1,4 +1,4 @@
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type {
     ActionLogEntry,
@@ -45,5 +45,22 @@ export class DrizzleAuditLogRepository implements AuditLogRepository {
             response: row.response as Record<string, unknown> | null,
             createdAt: row.createdAt,
         }));
+    }
+
+    async hasRecentChange(userId: string, mlb: string, days: number): Promise<boolean> {
+        const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+        const rows = await this.db
+            .select({ id: actionLog.id })
+            .from(actionLog)
+            .where(
+                and(
+                    eq(actionLog.userId, userId),
+                    eq(actionLog.mlb, mlb),
+                    inArray(actionLog.action, ["enter_auto", "enter_upgrade", "exit_confirmed"]),
+                    gte(actionLog.createdAt, since),
+                ),
+            )
+            .limit(1);
+        return rows.length > 0;
     }
 }

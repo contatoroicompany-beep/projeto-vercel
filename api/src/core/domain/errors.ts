@@ -72,3 +72,11 @@ export class CredentialInUseError extends Error {
         this.name = "CredentialInUseError";
     }
 }
+
+/** A parada geral está ligada: nenhuma escrita na conta do Mercado Livre é permitida. */
+export class OperationStoppedError extends Error {
+    constructor(message = "stopped") {
+        super(message);
+        this.name = "OperationStoppedError";
+    }
+}

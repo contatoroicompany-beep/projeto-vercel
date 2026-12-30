@@ -24,5 +24,8 @@ export interface QueueRepository {
     claimBatch(sweepId: string, limit: number): Promise<QueueItem[]>;
     markDone(id: number): Promise<void>;
     markFailed(id: number, error: string): Promise<void>;
-    requeueRemaining(sweepId: string): Promise<number>;
+    /** Devolve à fila só os itens "em andamento" parados há mais de `olderThanMs` (execução que caiu). */
+    requeueStale(sweepId: string, olderThanMs: number): Promise<number>;
+    /** Devolve à fila exatamente estes itens (os que este tick pegou e não chegou a processar). */
+    release(ids: number[]): Promise<void>;
 }
