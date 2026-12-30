@@ -42,7 +42,7 @@ export default async function AdsPage({ searchParams }: { searchParams: Promise<
             title="Publicidade"
             description={
                 overview && !overview.empty && overview.lastCompleteDay
-                    ? `Mercado Ads · último dia completo: ${longDay(overview.lastCompleteDay)} · a missão é reduzir a dependência do Ads sem perder faturamento nem margem.`
+                    ? `Mercado Ads · dados importados até ${longDay(overview.lastCompleteDay)} (último dia completo) · a missão é reduzir a dependência do Ads sem perder faturamento nem margem.`
                     : "Mercado Ads: investimento, ROAS contra o equilíbrio, TACOS e plano de ajustes."
             }
             actions={
@@ -165,11 +165,20 @@ export default async function AdsPage({ searchParams }: { searchParams: Promise<
         const from = /^\d{4}-\d{2}-\d{2}$/.test(one("from")) ? one("from") : range.from;
         const to = /^\d{4}-\d{2}-\d{2}$/.test(one("to")) ? one("to") : range.to;
         const daily = await settle(getAdsDaily(config, { from, to }));
-        const adKeys = [...new Set((daily?.rows ?? []).map((row) => row.adKey))].sort();
-        body = <AdsHistory rows={daily?.rows ?? []} adKeys={adKeys} filters={{ from, to, ad: one("ad") }} />;
+        if (!daily) {
+            // Falha ao buscar NÃO pode parecer "nenhuma linha neste filtro".
+            body = <EmptyState icon={Megaphone} title="Não foi possível carregar o histórico" description="A API não respondeu. Nada foi alterado. Atualize a página em instantes." />;
+        } else {
+            const adKeys = [...new Set(daily.rows.map((row) => row.adKey))].sort();
+            body = <AdsHistory rows={daily.rows} adKeys={adKeys} filters={{ from, to, ad: one("ad") }} />;
+        }
     } else {
-        const adjustments = (await settle(getAdsAdjustments(config))) ?? [];
-        body = <AdsAdjustments adjustments={adjustments} />;
+        const adjustments = await settle(getAdsAdjustments(config));
+        body = adjustments ? (
+            <AdsAdjustments adjustments={adjustments} />
+        ) : (
+            <EmptyState icon={Megaphone} title="Não foi possível carregar o registro de ajustes" description="A API não respondeu. Nada foi alterado. Atualize a página em instantes." />
+        );
     }
 
     return (

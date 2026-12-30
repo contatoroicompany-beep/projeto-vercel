@@ -15,16 +15,24 @@ export interface AdsRepository {
     /** Dia mais antigo e mais recente com dados (null = nada importado). */
     dailyRange(userId: string): Promise<{ from: string; to: string } | null>;
     /**
-     * Grava as linhas guardando a versão anterior de cada uma que mudar (o Mercado Livre revisa
-     * gastos passados). `importId` liga tudo ao arquivo, para poder desfazer.
+     * Grava a importação INTEIRA numa única transação (registro, linhas e ajustes): ou entra tudo, ou nada.
+     * Guarda a versão anterior de cada linha que mudar (o Mercado Livre revisa gastos passados).
      */
-    saveDaily(userId: string, importId: string, source: "import" | "manual", created: AdsDayRow[], changed: AdsDayRow[]): Promise<void>;
+    saveImport(userId: string, input: {
+        filename: string | null;
+        summary: Record<string, unknown>;
+        created: AdsDayRow[];
+        changed: AdsDayRow[];
+        adjustments: AdsAdjustment[];
+    }): Promise<string>;
     listAdjustments(userId: string): Promise<AdsAdjustment[]>;
-    saveAdjustments(userId: string, importId: string, rows: AdsAdjustment[]): Promise<void>;
-    createImport(userId: string, input: { filename: string | null; rowsDaily: number; rowsAdjustments: number; summary: Record<string, unknown> }): Promise<string>;
     listImports(userId: string, limit: number): Promise<AdsImportRecord[]>;
-    /** Desfaz: apaga o que a importação criou e restaura o que ela mudou. Devolve quantas linhas voltaram/saíram. */
-    undoImport(userId: string, importId: string): Promise<{ removed: number; restored: number } | null>;
+    /**
+     * Desfaz: apaga o que a importação criou e restaura o que ela mudou. Só desfaz a importação mais recente
+     * ainda ativa ("later_import_exists" caso contrário): desfazer fora de ordem apagaria a mudança de outra.
+     * null = não existe ou já foi desfeita.
+     */
+    undoImport(userId: string, importId: string): Promise<{ removed: number; restored: number } | null | "later_import_exists">;
     getAdMap(userId: string): Promise<Map<string, string>>;
     setAdMapping(userId: string, adKey: string, mlb: string | null): Promise<void>;
 }

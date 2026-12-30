@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gt, gte, isNull, lte, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { AdsAdjustment, AdsDayRow } from "../../../core/domain/ads.js";
 import type { AdsImportRecord, AdsRepository } from "../../../core/ports/ads-repository.js";
@@ -50,8 +50,6 @@ function toValues(userId: string, importId: string, source: string, row: AdsDayR
     };
 }
 
-const CHUNK = 500;
-
 export class DrizzleAdsRepository implements AdsRepository {
     constructor(private readonly db: NodePgDatabase) {}
 
@@ -72,34 +70,6 @@ export class DrizzleAdsRepository implements AdsRepository {
         return row?.from && row.to ? { from: row.from, to: row.to } : null;
     }
 
-    async saveDaily(userId: string, importId: string, source: "import" | "manual", created: AdsDayRow[], changed: AdsDayRow[]): Promise<void> {
-        await this.db.transaction(async (tx) => {
-            // Guarda a versão anterior de cada linha que muda, antes de sobrescrever.
-            for (let i = 0; i < changed.length; i += CHUNK) {
-                const chunk = changed.slice(i, i + CHUNK);
-                for (const row of chunk) {
-                    await tx.execute(sql`
-                        INSERT INTO ads_daily_revisions
-                            (user_id, day, ad_key, campaign, roas_target, paused, keyword, page, position, invest_cents, revenue_cents,
-                             units_ads, units_organic, margin_cents, note, source, is_partial, collected_at, import_id, revised_by_import_id)
-                        SELECT user_id, day, ad_key, campaign, roas_target, paused, keyword, page, position, invest_cents, revenue_cents,
-                               units_ads, units_organic, margin_cents, note, source, is_partial, collected_at, import_id, ${importId}::uuid
-                        FROM ads_daily WHERE user_id = ${userId} AND day = ${row.day} AND ad_key = ${row.adKey}`);
-                }
-            }
-            for (const row of [...created, ...changed]) {
-                const values = toValues(userId, importId, source, row);
-                await tx
-                    .insert(adsDaily)
-                    .values(values)
-                    .onConflictDoUpdate({
-                        target: [adsDaily.userId, adsDaily.day, adsDaily.adKey],
-                        set: { ...values, userId: undefined, day: undefined, adKey: undefined },
-                    });
-            }
-        });
-    }
-
     async listAdjustments(userId: string): Promise<AdsAdjustment[]> {
         const rows = await this.db.select().from(adsAdjustments).where(eq(adsAdjustments.userId, userId)).orderBy(adsAdjustments.code);
         return rows.map((row) => ({
@@ -109,18 +79,53 @@ export class DrizzleAdsRepository implements AdsRepository {
         }));
     }
 
-    async saveAdjustments(userId: string, importId: string, rows: AdsAdjustment[]): Promise<void> {
-        if (rows.length === 0) return;
-        // Só insere códigos novos: um ajuste já existente (e possivelmente editado) nunca é sobrescrito.
-        await this.db
-            .insert(adsAdjustments)
-            .values(rows.map((row) => ({ userId, importId, ...row })))
-            .onConflictDoNothing();
-    }
+    async saveImport(
+        userId: string,
+        input: { filename: string | null; summary: Record<string, unknown>; created: AdsDayRow[]; changed: AdsDayRow[]; adjustments: AdsAdjustment[] },
+    ): Promise<string> {
+        return this.db.transaction(async (tx) => {
+            const existingCodes = new Set(
+                (await tx.select({ code: adsAdjustments.code }).from(adsAdjustments).where(eq(adsAdjustments.userId, userId))).map((row) => row.code),
+            );
+            const newAdjustments = input.adjustments.filter((row) => !existingCodes.has(row.code));
+            const [record] = await tx
+                .insert(adsImports)
+                .values({
+                    userId,
+                    filename: input.filename,
+                    rowsDaily: input.created.length + input.changed.length,
+                    rowsAdjustments: newAdjustments.length,
+                    summary: input.summary,
+                })
+                .returning({ id: adsImports.id });
+            const importId = record!.id;
 
-    async createImport(userId: string, input: { filename: string | null; rowsDaily: number; rowsAdjustments: number; summary: Record<string, unknown> }): Promise<string> {
-        const [row] = await this.db.insert(adsImports).values({ userId, ...input }).returning({ id: adsImports.id });
-        return row!.id;
+            // Guarda a versão anterior de cada linha que muda, antes de sobrescrever.
+            for (const row of input.changed) {
+                await tx.execute(sql`
+                    INSERT INTO ads_daily_revisions
+                        (user_id, day, ad_key, campaign, roas_target, paused, keyword, page, position, invest_cents, revenue_cents,
+                         units_ads, units_organic, margin_cents, note, source, is_partial, collected_at, import_id, revised_by_import_id)
+                    SELECT user_id, day, ad_key, campaign, roas_target, paused, keyword, page, position, invest_cents, revenue_cents,
+                           units_ads, units_organic, margin_cents, note, source, is_partial, collected_at, import_id, ${importId}::uuid
+                    FROM ads_daily WHERE user_id = ${userId} AND day = ${row.day} AND ad_key = ${row.adKey}`);
+            }
+            for (const row of [...input.created, ...input.changed]) {
+                const values = toValues(userId, importId, "import", row);
+                await tx
+                    .insert(adsDaily)
+                    .values(values)
+                    .onConflictDoUpdate({
+                        target: [adsDaily.userId, adsDaily.day, adsDaily.adKey],
+                        set: { ...values, userId: undefined, day: undefined, adKey: undefined },
+                    });
+            }
+            // Só insere códigos novos: um ajuste já existente (e possivelmente editado) nunca é sobrescrito.
+            if (newAdjustments.length > 0) {
+                await tx.insert(adsAdjustments).values(newAdjustments.map((row) => ({ userId, importId, ...row }))).onConflictDoNothing();
+            }
+            return importId;
+        });
     }
 
     async listImports(userId: string, limit: number): Promise<AdsImportRecord[]> {
@@ -131,10 +136,17 @@ export class DrizzleAdsRepository implements AdsRepository {
         }));
     }
 
-    async undoImport(userId: string, importId: string): Promise<{ removed: number; restored: number } | null> {
+    async undoImport(userId: string, importId: string): Promise<{ removed: number; restored: number } | null | "later_import_exists"> {
         return this.db.transaction(async (tx) => {
             const [record] = await tx.select().from(adsImports).where(and(eq(adsImports.id, importId), eq(adsImports.userId, userId)));
             if (!record || record.undoneAt) return null;
+            // Só a importação mais recente ainda ativa pode ser desfeita: uma mais nova pode ter mudado as mesmas linhas.
+            const [later] = await tx
+                .select({ id: adsImports.id })
+                .from(adsImports)
+                .where(and(eq(adsImports.userId, userId), gt(adsImports.createdAt, record.createdAt), isNull(adsImports.undoneAt)))
+                .limit(1);
+            if (later) return "later_import_exists" as const;
             // 1) devolve o que a importação mudou, a partir das versões guardadas
             const restored = await tx.execute(sql`
                 WITH rev AS (

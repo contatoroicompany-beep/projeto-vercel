@@ -55,10 +55,18 @@ export function AdsImport({ imports }: { imports: AdsImportRecord[] }) {
                 router.refresh();
             }
         });
+    const [undoMessage, setUndoMessage] = useState<string | null>(null);
     const undo = (id: string) => {
         if (!window.confirm("Desfazer esta importação? As linhas que ela criou saem, e as que ela mudou voltam ao valor anterior.")) return;
         start(async () => {
-            await undoImportAction(id);
+            const outcome = await undoImportAction(id);
+            setUndoMessage(
+                outcome === "ok"
+                    ? "Importação desfeita."
+                    : outcome === "later_import_exists"
+                      ? "Há uma importação mais recente. Desfaça primeiro a mais nova: desfazer uma antiga apagaria a mudança da outra."
+                      : "Não foi possível desfazer. Nada foi alterado.",
+            );
             router.refresh();
         });
     };
@@ -149,6 +157,7 @@ export function AdsImport({ imports }: { imports: AdsImportRecord[] }) {
 
             <section className="rounded-xl border border-line bg-surface p-5 shadow-card">
                 <h3 className="text-[0.9375rem] font-semibold text-ink">Importações</h3>
+                {undoMessage ? <p role="status" className="mt-2 text-sm text-ink-2">{undoMessage}</p> : null}
                 {imports.length === 0 ? (
                     <p className="mt-2 text-sm text-ink-2">Nenhuma importação ainda.</p>
                 ) : (

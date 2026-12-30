@@ -73,13 +73,12 @@ export async function previewImport(repo: AdsRepository, userId: string, input: 
 
 export async function commitImport(repo: AdsRepository, userId: string, input: ImportInput): Promise<{ importId: string; preview: ImportPreview }> {
     const { preview, plan } = await previewImport(repo, userId, input);
-    const importId = await repo.createImport(userId, {
+    const importId = await repo.saveImport(userId, {
         filename: input.filename ?? null,
-        rowsDaily: plan.created.length + plan.changed.length,
-        rowsAdjustments: preview.adjustmentsNew,
         summary: { created: preview.created, changed: preview.changed, unchanged: preview.unchanged, invalid: preview.invalid.length, range: preview.range },
+        created: plan.created,
+        changed: plan.changed.map((change) => change.after),
+        adjustments: input.adjustments,
     });
-    await repo.saveDaily(userId, importId, "import", plan.created, plan.changed.map((change) => change.after));
-    await repo.saveAdjustments(userId, importId, input.adjustments);
     return { importId, preview };
 }

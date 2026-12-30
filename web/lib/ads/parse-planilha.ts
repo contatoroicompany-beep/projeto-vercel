@@ -42,6 +42,23 @@ export interface ParsedPlanilha {
     warnings: string[];
 }
 
+/** Mesmos tetos da API: o que passar disso vira linha ignorada e avisada, nunca recusa geral nem texto cortado em silêncio. */
+export const MAX_HISTORY_ROWS = 12_000;
+const MAX_SCANNED_ROWS = 60_000;
+const MAX_CENTS = 2_000_000_000;
+const MIN_YEAR = 2023;
+const MAX_YEAR = 2035;
+const MAX_AD_KEY = 200;
+
+/** "AAAA-MM-DD" que existe no calendário (31/02 e mês 13 não passam). */
+export function isRealDay(value: string): boolean {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) return false;
+    const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    const date = new Date(Date.UTC(y, m - 1, d));
+    return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}
+
 const norm = (value: unknown) =>
     String(value ?? "")
         .normalize("NFD")
@@ -72,8 +89,14 @@ const text = (value: Cell): string | null => {
     return s === "" ? null : s;
 };
 
-/** "R$ 1,648.60", "R$ 1.648,60", "1648.6", 1648.6, "R$ -" e vazio → centavos (vazio/"-" = 0, só quando `emptyIsZero`). */
+/** Célula de erro do Excel (#N/A, #REF!, #DIV/0!): valor desconhecido, nunca zero. */
+function isErrorCell(value: Cell): boolean {
+    return typeof value === "object" && value !== null && !(value instanceof Date) && "error" in (value as object);
+}
+
+/** "R$ 1,648.60", "R$ 1.648,60", "1648.6", 1648.6, "R$ -" e vazio → centavos (vazio/"-" = 0, só quando `emptyIsZero`). Erro do Excel → null. */
 export function parseCents(value: Cell, emptyIsZero: boolean): number | null {
+    if (isErrorCell(value)) return null;
     const v = plain(value);
     if (typeof v === "number") return Number.isFinite(v) ? Math.round(v * 100) : null;
     if (v === null || v === undefined) return emptyIsZero ? 0 : null;
@@ -116,6 +139,13 @@ const MONTHS: Record<string, number> = {
 const pad = (n: number) => String(n).padStart(2, "0");
 
 function parseDay(value: Cell, year: number | null): string | null {
+    const day = parseDayLoose(value, year);
+    if (day === null || !isRealDay(day)) return null;
+    const y = Number(day.slice(0, 4));
+    return y >= MIN_YEAR && y <= MAX_YEAR ? day : null;
+}
+
+function parseDayLoose(value: Cell, year: number | null): string | null {
     const v = plain(value);
     if (v instanceof Date) return `${v.getUTCFullYear()}-${pad(v.getUTCMonth() + 1)}-${pad(v.getUTCDate())}`;
     const s = text(value);
@@ -135,7 +165,7 @@ function parseDay(value: Cell, year: number | null): string | null {
 /** "(ROAS 6,25x)" ou "ROAS 4x" no nome da campanha → 6.25 / 4. */
 export function roasFromCampaign(campaign: string | null): number | null {
     const match = campaign?.match(/ROAS\s*([\d]+(?:[.,]\d+)?)\s*x/i);
-    return match ? Number(match[1]!.replace(",", ".")) : null;
+    return match ? Math.round(Number(match[1]!.replace(",", ".")) * 100) / 100 : null;
 }
 
 function headerMap(row: ExcelJS.Row, rules: Record<string, (header: string) => boolean>): Map<string, number> | null {
@@ -207,41 +237,63 @@ export async function parsePlanilha(buffer: ArrayBuffer | Buffer): Promise<Parse
         if (!header) {
             warnings.push('A aba "Base Diária Chave" não tem as colunas Data, Anúncio, Investimento e Faturamento.');
         } else {
-            let skipped = 0;
-            for (let r = header.rowNumber + 1; r <= base.rowCount; r++) {
+            const skipped = { date: 0, value: 0, text: 0, range: 0 };
+            const last = Math.min(base.rowCount, MAX_SCANNED_ROWS);
+            for (let r = header.rowNumber + 1; r <= last; r++) {
                 const row = base.getRow(r);
                 const get = (name: string) => (header.cols.has(name) ? row.getCell(header.cols.get(name)!).value : null);
                 const adKey = text(get("ad"));
                 if (!adKey) continue;
+                if (adKey.length > MAX_AD_KEY) {
+                    skipped.text++;
+                    continue;
+                }
                 const year = parseInteger(get("year"));
                 const day = parseDay(get("day"), year);
                 const investCents = parseCents(get("invest"), true);
                 const revenueCents = parseCents(get("revenue"), true);
-                if (!day || investCents === null || revenueCents === null || investCents < 0 || revenueCents < 0) {
-                    skipped++;
+                if (!day) {
+                    skipped.date++;
                     continue;
                 }
-                const campaign = text(get("campaign"));
-                const note = text(get("note"));
+                if (investCents === null || revenueCents === null || investCents < 0 || revenueCents < 0 || investCents > MAX_CENTS || revenueCents > MAX_CENTS) {
+                    skipped.value++;
+                    continue;
+                }
+                const campaign = text(get("campaign"))?.slice(0, 300) ?? null;
+                const note = text(get("note"))?.slice(0, 2000) ?? null;
+                const margin = parseCents(get("margin"), false);
+                const roasTarget = roasFromCampaign(campaign);
+                const page = parsePositiveInteger(get("page"));
+                const position = parsePositiveInteger(get("position"));
+                if (rows.length >= MAX_HISTORY_ROWS) {
+                    throw new Error(`A planilha tem mais de ${MAX_HISTORY_ROWS.toLocaleString("pt-BR")} linhas de histórico. Envie um período menor (por exemplo, só os últimos meses).`);
+                }
                 rows.push({
                     day,
                     adKey,
                     campaign,
-                    roasTarget: roasFromCampaign(campaign),
+                    roasTarget: roasTarget !== null && roasTarget <= 1000 ? roasTarget : null,
                     paused: /pausad[oa]/i.test(campaign ?? ""),
-                    keyword: text(get("keyword")),
-                    page: parsePositiveInteger(get("page")),
-                    position: parsePositiveInteger(get("position")),
+                    keyword: text(get("keyword"))?.slice(0, 200) ?? null,
+                    page: page !== null && page <= 1000 ? page : null,
+                    position: position !== null && position <= 100_000 ? position : null,
                     investCents,
                     revenueCents,
-                    unitsAds: Math.max(0, parseInteger(get("unitsAds")) ?? 0),
-                    unitsOrganic: parseInteger(get("unitsOrganic")),
-                    marginCents: parseCents(get("margin"), false),
+                    unitsAds: Math.min(1_000_000, Math.max(0, parseInteger(get("unitsAds")) ?? 0)),
+                    unitsOrganic: (() => {
+                        const n = parseInteger(get("unitsOrganic"));
+                        return n === null || n < 0 || n > 1_000_000 ? null : n;
+                    })(),
+                    marginCents: margin !== null && margin >= 0 && margin <= MAX_CENTS ? margin : null,
                     note,
                     isPartial: /dia parcial/i.test(note ?? ""),
                 });
             }
-            if (skipped > 0) warnings.push(`${skipped} linha(s) da Base Diária Chave foram ignoradas por data ou valor ilegível.`);
+            if (base.rowCount > MAX_SCANNED_ROWS) warnings.push(`A aba tem mais de ${MAX_SCANNED_ROWS.toLocaleString("pt-BR")} linhas: só as primeiras foram lidas.`);
+            if (skipped.date > 0) warnings.push(`${skipped.date} linha(s) ignoradas por data inexistente ou fora de ${MIN_YEAR}–${MAX_YEAR} (confira a coluna Data e Ano).`);
+            if (skipped.value > 0) warnings.push(`${skipped.value} linha(s) ignoradas por valor ilegível, negativo, erro de fórmula ou grande demais.`);
+            if (skipped.text > 0) warnings.push(`${skipped.text} linha(s) ignoradas por nome de anúncio com mais de ${MAX_AD_KEY} caracteres.`);
         }
     }
 

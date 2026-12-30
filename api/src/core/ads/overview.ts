@@ -52,7 +52,7 @@ export interface AdSummary {
     signals: AdSignal[];
 }
 
-export type PlanKind = "raise_target" | "cut" | "scale" | "review_cost" | "watch";
+export type PlanKind = "raise_target" | "cut" | "scale" | "review_cost" | "watch" | "fix_offer";
 
 export interface PlanItem {
     n: number;
@@ -61,6 +61,10 @@ export interface PlanItem {
     severity: AdSignal["severity"];
     title: string;
     reason: string;
+    /** O que muda, de → para (null quando o item é uma tarefa, não um valor). */
+    change: { from: string; to: string } | null;
+    /** R$ por dia em jogo: prejuízo evitado, verba em risco ou gasto sem lucro conhecido. null = não dá para estimar. */
+    impactPerDayCents: number | null;
     /** Há mudança recente: só com aprovação explícita (regra dos 7 dias). */
     locked: boolean;
 }
@@ -79,6 +83,13 @@ export interface AdsOverview {
     ads: AdSummary[];
     plan: PlanItem[];
     unmappedAds: string[];
+}
+
+/** Último dia do mês anterior com o mesmo "dia do mês" do período atual (limitado ao tamanho do mês). */
+export function samePeriodLastDay(prevMonthKey: string, lastCompleteDay: string): string {
+    const dayOfMonth = Number(lastCompleteDay.slice(8, 10));
+    const daysInPrev = Number(addDays(`${addDays(`${prevMonthKey}-01`, 32).slice(0, 7)}-01`, -1).slice(8, 10));
+    return `${prevMonthKey}-${String(Math.min(dayOfMonth, daysInPrev)).padStart(2, "0")}`;
 }
 
 const SP_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -100,16 +111,16 @@ async function totalRevenueByDay(deps: AdsOverviewDeps, userId: string, from: st
     return totals;
 }
 
-function sumTotals(totals: Map<string, number>, from: string, to: string): number | null {
+/** Soma o faturamento total só dos dias dados. Se algum deles não tem pedidos importados, o total é desconhecido (null). */
+function sumTotalsForDays(totals: Map<string, number>, days: Set<string>): number | null {
+    if (days.size === 0) return null;
     let sum = 0;
-    let found = false;
-    for (const [day, value] of totals) {
-        if (day >= from && day <= to) {
-            sum += value;
-            found = true;
-        }
+    for (const day of days) {
+        const value = totals.get(day);
+        if (value === undefined) return null;
+        sum += value;
     }
-    return found ? sum : null;
+    return sum;
 }
 
 function monthBlock(rows: AdsDayRow[], totals: Map<string, number>, key: string, lastDay: string) {
@@ -186,15 +197,18 @@ export async function buildAdsOverview(
     const prev7To = addDays(lastCompleteDay, -7);
     const inWindow = (list: AdsDayRow[], a: string, b: string) => list.filter((row) => row.day >= a && row.day <= b && !row.isPartial);
     const accountWindow = (a: string, b: string) => {
-        const stats = windowStats(inWindow(rows, a, b));
-        const totalRevenueCents = sumTotals(totals, a, b);
+        const windowRows = inWindow(rows, a, b);
+        const stats = windowStats(windowRows);
+        // O TACOS compara o mesmo conjunto de dias dos dois lados: só os dias que têm Ads importado.
+        const totalRevenueCents = sumTotalsForDays(totals, new Set(windowRows.map((row) => row.day)));
         return { ...stats, totalRevenueCents, tacos: tacos(stats.investCents, totalRevenueCents) };
     };
     const account = {
         last7: accountWindow(last7From, lastCompleteDay),
         prev7: accountWindow(prev7From, prev7To),
         month: monthBlock(rows, totals, monthKey, lastCompleteDay),
-        prevMonth: monthBlock(rows, totals, prevMonthKey, addDays(`${monthKey}-01`, -1)),
+        // Mesmo número de dias do mês anterior: só assim investimento e faturamento são comparáveis.
+        prevMonth: monthBlock(rows, totals, prevMonthKey, samePeriodLastDay(prevMonthKey, lastCompleteDay)),
     };
     if (account.prevMonth && account.prevMonth.investCents === 0) (account as { prevMonth: unknown }).prevMonth = null;
 
@@ -243,10 +257,12 @@ export async function buildAdsOverview(
         const lastChange = mentions.at(-1) ?? null;
         const daysSinceChange = lastChange ? Math.round((Date.parse(lastCompleteDay) - Date.parse(lastChange)) / 86_400_000) : null;
 
+        const lossBeforeAds = marginBeforeAds !== null && marginBeforeAds <= 0;
         const signals = evaluateAd(history, {
             lastCompleteDay,
             accountRoas7d: account.last7.roas,
             breakevenRoas: be,
+            lossBeforeAds,
             daysSinceChange,
         });
         ads.push({
@@ -289,21 +305,31 @@ export async function buildAdsOverview(
 const brlText = (cents: number) => `R$ ${(cents / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const num = (value: number) => value.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
-/** Plano numerado, do mais grave ao menos grave. O sistema sugere; só a Direção aprova. */
+/** Plano numerado: do mais grave ao menos grave e, dentro da gravidade, do que mais mexe com dinheiro. O sistema sugere; só a Direção aprova. */
 export function buildPlan(ads: AdSummary[]): PlanItem[] {
     const order: Record<AdSignal["severity"], number> = { critical: 0, warning: 1, good: 2, info: 3 };
     const items: Omit<PlanItem, "n">[] = [];
     for (const ad of ads) {
         const locked = ad.signals.some((signal) => signal.code === "learning_lock") && (ad.daysSinceChange ?? 99) < 7;
         const has = (code: AdSignal["code"]) => ad.signals.find((signal) => signal.code === code);
+        const investPerDay = Math.round(ad.last7.investCents / 7);
+
+        const lossBefore = has("loss_before_ads");
+        if (lossBefore) {
+            items.push({
+                adKey: ad.adKey, kind: "fix_offer", severity: "critical", locked, change: null, impactPerDayCents: investPerDay,
+                title: `${ad.adKey}: pausar o Ads e corrigir preço, frete ou custo`,
+                reason: lossBefore.text,
+            });
+        }
         const below = has("below_breakeven");
         if (below && ad.breakevenRoas !== null) {
             const suggested = Math.ceil(ad.breakevenRoas * 2) / 2 + 0.5;
+            const lossPerDay = ad.profit7AfterAdsCents !== null && ad.profit7AfterAdsCents < 0 ? Math.round(-ad.profit7AfterAdsCents / 7) : null;
             items.push({
-                adKey: ad.adKey, kind: "raise_target", severity: "critical", locked,
-                title: ad.roasTarget !== null
-                    ? `${ad.adKey}: ROAS objetivo ${num(ad.roasTarget)}x → ${num(suggested)}x`
-                    : `${ad.adKey}: ROAS objetivo acima de ${num(ad.breakevenRoas)}x`,
+                adKey: ad.adKey, kind: "raise_target", severity: "critical", locked, impactPerDayCents: lossPerDay,
+                change: ad.roasTarget !== null ? { from: `${num(ad.roasTarget)}x`, to: `${num(suggested)}x` } : { from: "sem meta", to: `${num(suggested)}x` },
+                title: `${ad.adKey}: ROAS objetivo ${ad.roasTarget !== null ? `${num(ad.roasTarget)}x → ${num(suggested)}x` : `acima de ${num(ad.breakevenRoas)}x`}`,
                 reason: below.text,
             });
         }
@@ -311,26 +337,31 @@ export function buildPlan(ads: AdSummary[]): PlanItem[] {
         const cutSpend = has("cut_spend_without_sale_7d");
         if (cutAcos || cutSpend) {
             items.push({
-                adKey: ad.adKey, kind: "cut", severity: "critical", locked,
+                adKey: ad.adKey, kind: "cut", severity: "critical", locked, impactPerDayCents: investPerDay,
+                change: { from: `${brlText(investPerDay)}/dia`, to: "reduzir de 10% a 20% (ou pausar)" },
                 title: `${ad.adKey}: pausar ou reduzir o orçamento (de 10% a 20% por vez)`,
                 reason: (cutSpend ?? cutAcos)!.text,
             });
         }
         const scale = has("scale_candidate");
         if (scale) {
-            items.push({ adKey: ad.adKey, kind: "scale", severity: "good", locked, title: `${ad.adKey}: subir o orçamento de 20% a 30%`, reason: scale.text });
+            items.push({
+                adKey: ad.adKey, kind: "scale", severity: "good", locked, impactPerDayCents: null,
+                change: { from: `${brlText(investPerDay)}/dia`, to: `${brlText(Math.round(investPerDay * 1.2))} a ${brlText(Math.round(investPerDay * 1.3))}/dia` },
+                title: `${ad.adKey}: subir o orçamento de 20% a 30%`, reason: scale.text,
+            });
         }
         if (has("no_breakeven") && ad.last7.investCents > 0) {
             items.push({
-                adKey: ad.adKey, kind: "review_cost", severity: "warning", locked: false,
+                adKey: ad.adKey, kind: "review_cost", severity: "warning", locked: false, change: null, impactPerDayCents: investPerDay,
                 title: `${ad.adKey}: informar custo e imposto${ad.mlb ? "" : " e vincular ao anúncio"}`,
                 reason: `${brlText(ad.last7.investCents)} investidos em 7 dias sem saber o lucro.`,
             });
         }
         const dropped = has("position_dropped");
-        if (dropped) items.push({ adKey: ad.adKey, kind: "watch", severity: "warning", locked: false, title: `${ad.adKey}: posição caiu, reconferir amanhã`, reason: dropped.text });
+        if (dropped) items.push({ adKey: ad.adKey, kind: "watch", severity: "warning", locked: false, change: null, impactPerDayCents: null, title: `${ad.adKey}: posição caiu, reconferir amanhã`, reason: dropped.text });
     }
     return items
-        .sort((a, b) => order[a.severity] - order[b.severity] || a.adKey.localeCompare(b.adKey))
+        .sort((a, b) => order[a.severity] - order[b.severity] || (b.impactPerDayCents ?? -1) - (a.impactPerDayCents ?? -1) || a.adKey.localeCompare(b.adKey))
         .map((item, index) => ({ n: index + 1, ...item }));
 }

@@ -90,6 +90,15 @@ export function windowStats(rows: AdsDayRow[]): WindowStats {
     };
 }
 
+/** "AAAA-MM-DD" que existe de verdade no calendário (31/02 e mês 13 não passam). */
+export function isRealDay(value: string): boolean {
+    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!match) return false;
+    const [y, m, d] = [Number(match[1]), Number(match[2]), Number(match[3])];
+    const date = new Date(Date.UTC(y, m - 1, d));
+    return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}
+
 /** "AAAA-MM-DD" somado de `delta` dias (aritmética de calendário, sem fuso). */
 export function addDays(day: string, delta: number): string {
     const [y, m, d] = day.split("-").map(Number) as [number, number, number];
@@ -99,6 +108,7 @@ export function addDays(day: string, delta: number): string {
 export type SignalSeverity = "critical" | "warning" | "info" | "good";
 
 export type SignalCode =
+    | "loss_before_ads"
     | "below_breakeven"
     | "no_breakeven"
     | "cut_acos_35_3d"
@@ -121,11 +131,17 @@ export interface AdContext {
     lastCompleteDay: string;
     /** ROAS da conta nos últimos 7 dias completos. */
     accountRoas7d: number | null;
-    /** ROAS de equilíbrio deste anúncio (null = falta custo/imposto ou vínculo com o anúncio). */
+    /** ROAS de equilíbrio deste anúncio (null = falta custo/imposto ou vínculo, OU o anúncio já perde dinheiro antes do Ads). */
     breakevenRoas: number | null;
+    /** Margem antes do Ads conhecida e ≤ 0: o anúncio perde dinheiro em cada venda. Diferente de "falta custo". */
+    lossBeforeAds?: boolean;
     /** Dias desde a última mudança registrada neste anúncio (null = nunca ou desconhecido). */
     daysSinceChange: number | null;
 }
+
+const CUT_ACOS_DEFAULT = 0.35;
+/** R$ 60 em 3 dias (R$ 20 por dia) é o mínimo para a regra de corte por ACOS valer. */
+const CUT_MIN_INVEST_3D_CENTS = 6_000;
 
 const brl = (cents: number) => `R$ ${(cents / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const x = (value: number) => `${value.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 2 })}x`;
@@ -151,8 +167,15 @@ export function evaluateAd(history: AdsDayRow[], context: AdContext): AdSignal[]
         return signals;
     }
 
-    // 7.3: ROAS acima do equilíbrio, não o ROAS "bonito".
-    if (context.breakevenRoas === null) {
+    // Prejuízo ANTES do Ads: não é "falta custo". Sem verba e sem escalar até corrigir preço, frete ou custo.
+    if (context.lossBeforeAds) {
+        signals.push({
+            code: "loss_before_ads",
+            severity: "critical",
+            text: "Perde dinheiro em cada venda antes mesmo do Ads (margem zero ou negativa). Não anunciar: corrigir preço, frete ou custo primeiro.",
+        });
+    } else if (context.breakevenRoas === null) {
+        // 7.3: sem custo e imposto o lucro é desconhecido.
         signals.push({ code: "no_breakeven", severity: "warning", text: "Falta custo ou imposto: o lucro depois do Ads é desconhecido. Valem só as regras gerais." });
     } else if (last7.roas !== null && last7.roas < context.breakevenRoas) {
         signals.push({
@@ -162,19 +185,34 @@ export function evaluateAd(history: AdsDayRow[], context: AdContext): AdSignal[]
         });
     }
 
-    // Cortar: ACOS acima de 35% por 3 dias seguidos (dias com gasto e venda).
-    const lastThree = complete.slice(-3);
-    if (lastThree.length === 3 && lastThree.every((row) => row.investCents > 0 && (acos(row.investCents, row.revenueCents) ?? 0) > 0.35)) {
-        signals.push({ code: "cut_acos_35_3d", severity: "critical", text: "ACOS acima de 35% por 3 dias seguidos." });
+    // Cortar: ACOS acima do limite por 3 DIAS CORRIDOS seguidos. O limite é o ACOS de equilíbrio do anúncio quando ele é
+    // conhecido (a regra 7.3 vale mais que o percentual fixo); sem custo, 35%. Dia com gasto e nenhuma venda conta como acima.
+    const acosLimit = context.breakevenRoas !== null ? 1 / context.breakevenRoas : CUT_ACOS_DEFAULT;
+    const byDay = new Map(complete.map((row) => [row.day, row]));
+    const threeDays = [0, 1, 2].map((back) => byDay.get(addDays(context.lastCompleteDay, -back)));
+    if (!context.lossBeforeAds && threeDays.every((row): row is AdsDayRow => row !== undefined && row.investCents > 0)) {
+        const invest3 = threeDays.reduce((sum, row) => sum + row!.investCents, 0);
+        const allAbove = threeDays.every((row) => {
+            const value = acos(row!.investCents, row!.revenueCents);
+            return value === null || value > acosLimit;
+        });
+        // Volume mínimo: poucos reais gastos em 3 dias é ruído, não tendência.
+        if (allAbove && invest3 >= CUT_MIN_INVEST_3D_CENTS) {
+            signals.push({
+                code: "cut_acos_35_3d",
+                severity: "critical",
+                text: `ACOS acima de ${(acosLimit * 100).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}% (${context.breakevenRoas !== null ? "equilíbrio do anúncio" : "limite geral"}) por 3 dias seguidos, com ${brl(invest3)} investidos.`,
+            });
+        }
     }
     // Cortar: mais de R$ 100 gastos sem nenhuma venda em 7 dias.
     if (last7.investCents > 10_000 && last7.unitsAds === 0) {
         signals.push({ code: "cut_spend_without_sale_7d", severity: "critical", text: `${brl(last7.investCents)} gastos em 7 dias sem nenhuma venda atribuída.` });
     }
 
-    // Escalar: ROAS ≥ 1,3× a média da conta, com volume, e só se acima do equilíbrio (quando conhecido).
+    // Escalar: ROAS ≥ 1,3× a média da conta, com volume, e só se acima do equilíbrio conhecido. Nunca com prejuízo antes do Ads.
     const aboveBreakeven = context.breakevenRoas === null ? true : (last7.roas ?? 0) > context.breakevenRoas;
-    if (context.accountRoas7d !== null && last7.roas !== null && last7.unitsAds >= 5 && last7.roas >= 1.3 * context.accountRoas7d && aboveBreakeven) {
+    if (!context.lossBeforeAds && context.accountRoas7d !== null && last7.roas !== null && last7.unitsAds >= 5 && last7.roas >= 1.3 * context.accountRoas7d && aboveBreakeven) {
         signals.push({
             code: "scale_candidate",
             severity: "good",

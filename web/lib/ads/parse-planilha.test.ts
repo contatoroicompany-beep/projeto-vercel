@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
-import { parseCents, parsePlanilha, roasFromCampaign } from "./parse-planilha";
+import { isRealDay, MAX_HISTORY_ROWS, parseCents, parsePlanilha, roasFromCampaign } from "./parse-planilha";
 
 describe("parseCents", () => {
     it.each([
@@ -21,6 +21,10 @@ describe("parseCents", () => {
         expect(parseCents(null, false)).toBeNull();
     });
     it("texto que não é número devolve null, nunca zero", () => expect(parseCents("abc", true)).toBeNull());
+});
+
+describe("isRealDay", () => {
+    it.each([["2026-12-31", true], ["2028-02-29", true], ["2026-02-29", false], ["2026-02-31", false], ["2026-13-45", false]])("%s", (day, expected) => expect(isRealDay(day)).toBe(expected));
 });
 
 describe("roasFromCampaign", () => {
@@ -66,6 +70,53 @@ describe("parsePlanilha", () => {
         expect(parsed.warnings.join(" ")).toContain("1 linha(s)");
         expect(parsed.rows.some((row) => row.adKey === "Kit X")).toBe(false);
     });
+    it("data que não existe (31/02, mês 13) ou ano fora da faixa é ignorada e avisada, nunca gravada", async () => {
+        const wb = new ExcelJS.Workbook();
+        const base = wb.addWorksheet("Base Diária Chave");
+        base.addRow(["Chave", "Data", "Ano", "Anúncio", "Campanha", "Investimento", "Faturamento Ads", "Unidades Ads"]);
+        base.addRow(["k", "31-Feb", 2026, "Kit A", "", "R$ 10.00", "R$ 50.00", 1]);
+        base.addRow(["k", "5-Jan", 1999, "Kit A", "", "R$ 10.00", "R$ 50.00", 1]);
+        base.addRow(["k", "30/02/2026", 2026, "Kit A", "", "R$ 10.00", "R$ 50.00", 1]);
+        base.addRow(["k", "2026-12-05", 2026, "Kit A", "", "R$ 10.00", "R$ 50.00", 1]);
+        const parsed = await parsePlanilha((await wb.xlsx.writeBuffer()) as ArrayBuffer);
+        expect(parsed.rows.map((row) => row.day)).toEqual(["2026-12-05"]);
+        expect(parsed.warnings.join(" ")).toContain("3 linha(s) ignoradas por data");
+    });
+    it("célula de erro do Excel em investimento NÃO vira zero (a linha é ignorada)", async () => {
+        const wb = new ExcelJS.Workbook();
+        const base = wb.addWorksheet("Base Diária Chave");
+        base.addRow(["Chave", "Data", "Ano", "Anúncio", "Campanha", "Investimento", "Faturamento Ads", "Unidades Ads"]);
+        base.addRow(["k", "1-Dec", 2026, "Kit A", "", { error: "#N/A" }, "R$ 50.00", 1]);
+        base.addRow(["k", "2-Dec", 2026, "Kit A", "", "R$ 10.00", "R$ 50.00", 1]);
+        const parsed = await parsePlanilha((await wb.xlsx.writeBuffer()) as ArrayBuffer);
+        expect(parsed.rows.map((row) => row.day)).toEqual(["2026-12-02"]);
+        expect(parsed.warnings.join(" ")).toContain("1 linha(s) ignoradas por valor");
+    });
+    it("valor negativo ou gigante e nome de anúncio enorme viram linhas ignoradas e avisadas, não recusa geral", async () => {
+        const wb = new ExcelJS.Workbook();
+        const base = wb.addWorksheet("Base Diária Chave");
+        base.addRow(["Chave", "Data", "Ano", "Anúncio", "Campanha", "Investimento", "Faturamento Ads", "Unidades Ads", "Anotação"]);
+        base.addRow(["k", "1-Dec", 2026, "Kit A", "", "-R$ 10.00", "R$ 50.00", 1, ""]);
+        base.addRow(["k", "2-Dec", 2026, "Kit A", "", "R$ 99999999999.00", "R$ 50.00", 1, ""]);
+        base.addRow(["k", "3-Dec", 2026, "X".repeat(5000), "", "R$ 10.00", "R$ 50.00", 1, ""]);
+        base.addRow(["k", "4-Dec", 2026, "Kit A", "C".repeat(900), "R$ 10.00", "R$ 50.00", 1, "N".repeat(9000)]);
+        const parsed = await parsePlanilha((await wb.xlsx.writeBuffer()) as ArrayBuffer);
+        expect(parsed.rows).toHaveLength(1);
+        expect(parsed.rows[0]!.campaign!.length).toBe(300);
+        expect(parsed.rows[0]!.note!.length).toBe(2000);
+        expect(parsed.warnings.join(" ")).toContain("2 linha(s) ignoradas por valor");
+        expect(parsed.warnings.join(" ")).toContain("1 linha(s) ignoradas por nome de anúncio");
+    });
+    it("meta de ROAS com várias casas é arredondada em 2 (a reimportação não vê 'mudança' falsa)", () => {
+        expect(roasFromCampaign("Campanha (ROAS 5,555x)")).toBe(5.56);
+    });
+    it("planilha com mais linhas que o limite é recusada com mensagem clara, não cortada em silêncio", async () => {
+        const wb = new ExcelJS.Workbook();
+        const base = wb.addWorksheet("Base Diária Chave");
+        base.addRow(["Chave", "Data", "Ano", "Anúncio", "Campanha", "Investimento", "Faturamento Ads", "Unidades Ads"]);
+        for (let i = 0; i < MAX_HISTORY_ROWS + 1; i++) base.addRow(["k", "1-Dec", 2026, `Kit ${i}`, "", 10, 50, 1]);
+        await expect(parsePlanilha((await wb.xlsx.writeBuffer()) as ArrayBuffer)).rejects.toThrow("mais de 12.000 linhas");
+    }, 60_000);
     it("lê o Registro de ajustes", async () => {
         const parsed = await parsePlanilha(await workbook());
         expect(parsed.adjustments).toHaveLength(1);

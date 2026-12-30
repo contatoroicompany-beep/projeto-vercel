@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acos, addDays, breakevenAcos, breakevenRoas, evaluateAd, profitAfterAds, roas, tacos, windowStats, type AdsDayRow } from "./ads.js";
+import { acos, addDays, breakevenAcos, breakevenRoas, evaluateAd, isRealDay, profitAfterAds, roas, tacos, windowStats, type AdsDayRow } from "./ads.js";
 
 const row = (day: string, over: Partial<AdsDayRow> = {}): AdsDayRow => ({
     day, adKey: "50x50 - Kit 12", campaign: "Kit 12 (ROAS 5x)", roasTarget: 5, paused: false, keyword: null, page: null, position: null,
@@ -49,6 +49,18 @@ describe("métricas (casos do casos-de-teste.json)", () => {
     });
 });
 
+describe("isRealDay", () => {
+    it("aceita datas que existem e recusa 31/02, mês 13, dia 0 e formato errado", () => {
+        expect(isRealDay("2026-12-31")).toBe(true);
+        expect(isRealDay("2028-02-29")).toBe(true);
+        expect(isRealDay("2026-02-29")).toBe(false);
+        expect(isRealDay("2026-02-31")).toBe(false);
+        expect(isRealDay("2026-13-45")).toBe(false);
+        expect(isRealDay("2026-12-00")).toBe(false);
+        expect(isRealDay("1-Dec")).toBe(false);
+    });
+});
+
 describe("evaluateAd (regras 7.3 e 7.4)", () => {
     it("abaixo do ROAS de equilíbrio é prejuízo, mesmo com ROAS 'alto'", () => {
         const signals = evaluateAd(days("2026-12-04", 7, { investCents: 10_000, revenueCents: 82_000 }), { ...ctx, breakevenRoas: 8.76 });
@@ -60,11 +72,39 @@ describe("evaluateAd (regras 7.3 e 7.4)", () => {
         expect(signals.map((s) => s.code)).toContain("no_breakeven");
         expect(signals.map((s) => s.code)).not.toContain("below_breakeven");
     });
-    it("ACOS acima de 35% por 3 dias corta; 2 dias não", () => {
+    it("ACOS acima de 35% por 3 dias corridos corta (sem custo); 2 dias não", () => {
         const base = days("2026-12-04", 4); // ACOS 16,7%
         const bad = (d: string) => row(d, { investCents: 40_000, revenueCents: 100_000 }); // 40%
         expect(evaluateAd([...base, bad("2026-12-08"), bad("2026-12-09"), bad("2026-12-10")], ctx).map((s) => s.code)).toContain("cut_acos_35_3d");
         expect(evaluateAd([...base, row("2026-12-08"), bad("2026-12-09"), bad("2026-12-10")], ctx).map((s) => s.code)).not.toContain("cut_acos_35_3d");
+    });
+    it("os 3 dias precisam ser corridos: um dia faltando no meio não conta como 3 seguidos", () => {
+        const bad = (d: string) => row(d, { investCents: 40_000, revenueCents: 100_000 });
+        expect(evaluateAd([bad("2026-12-04"), bad("2026-12-08"), bad("2026-12-10")], ctx).map((s) => s.code)).not.toContain("cut_acos_35_3d");
+    });
+    it("com custo conhecido o limite é o ACOS de equilíbrio do anúncio, não 35%", () => {
+        // margem 12% → equilíbrio 8,33x → ACOS de equilíbrio 12%. ACOS de 20% por 3 dias já corta, mesmo abaixo de 35%.
+        const ok = (d: string) => row(d, { investCents: 20_000, revenueCents: 100_000 }); // ACOS 20%, ROAS 5x
+        const history = [ok("2026-12-08"), ok("2026-12-09"), ok("2026-12-10")];
+        expect(evaluateAd(history, { ...ctx, breakevenRoas: 8.33 }).map((s) => s.code)).toContain("cut_acos_35_3d");
+        // margem 40% → ACOS de equilíbrio 40%: ACOS de 38% não corta.
+        const fine = (d: string) => row(d, { investCents: 38_000, revenueCents: 100_000 });
+        expect(evaluateAd([fine("2026-12-08"), fine("2026-12-09"), fine("2026-12-10")], { ...ctx, breakevenRoas: 2.5 }).map((s) => s.code)).not.toContain("cut_acos_35_3d");
+    });
+    it("gasto sem nenhuma venda em 3 dias seguidos conta como acima do limite", () => {
+        const none = (d: string) => row(d, { investCents: 3_000, revenueCents: 0, unitsAds: 0 });
+        expect(evaluateAd([none("2026-12-08"), none("2026-12-09"), none("2026-12-10")], ctx).map((s) => s.code)).toContain("cut_acos_35_3d");
+    });
+    it("volume mínimo: menos de R$ 60 em 3 dias é ruído e não corta", () => {
+        const tiny = (d: string) => row(d, { investCents: 1_000, revenueCents: 2_000 }); // ACOS 50%, mas só R$ 30
+        expect(evaluateAd([tiny("2026-12-08"), tiny("2026-12-09"), tiny("2026-12-10")], ctx).map((s) => s.code)).not.toContain("cut_acos_35_3d");
+    });
+    it("prejuízo ANTES do Ads não é 'falta custo': sinal crítico e nunca candidato a crescer", () => {
+        const great = days("2026-12-04", 7, { investCents: 10_000, revenueCents: 120_000, unitsAds: 8 }); // ROAS 12, ótimo no papel
+        const codes = evaluateAd(great, { ...ctx, accountRoas7d: 5, breakevenRoas: null, lossBeforeAds: true }).map((s) => s.code);
+        expect(codes).toContain("loss_before_ads");
+        expect(codes).not.toContain("scale_candidate");
+        expect(codes).not.toContain("no_breakeven");
     });
     it("mais de R$ 100 em 7 dias sem venda corta; exatamente R$ 100 não", () => {
         const noSale = (invest: number) => days("2026-12-04", 7, { investCents: invest, revenueCents: 0, unitsAds: 0 });

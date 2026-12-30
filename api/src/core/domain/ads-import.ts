@@ -1,4 +1,4 @@
-import type { AdsDayRow } from "./ads.js";
+import { isRealDay, type AdsDayRow } from "./ads.js";
 
 export interface RowChange {
     before: AdsDayRow;
@@ -48,7 +48,7 @@ export function planImport(existing: Map<string, AdsDayRow>, incoming: AdsDayRow
 
 /** Falhas que impedem uma linha de ser gravada. A linha inválida é listada, nunca "corrigida" em silêncio. */
 export function validateRow(row: AdsDayRow): string | null {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(row.day)) return "data inválida";
+    if (!isRealDay(row.day)) return "data inválida";
     if (!row.adKey.trim()) return "anúncio vazio";
     if (!Number.isInteger(row.investCents) || row.investCents < 0) return "investimento inválido";
     if (!Number.isInteger(row.revenueCents) || row.revenueCents < 0) return "faturamento inválido";

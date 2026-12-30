@@ -62,7 +62,7 @@ export function AdsKpis({ overview }: { overview: AdsOverview }) {
                 label="TACOS (métrica-norte)"
                 value={pct(last7.tacos)}
                 delta={<Delta value={deltaFraction(last7.tacos, prev7.tacos)} direction="down_is_good" label="vs. 7 dias antes" />}
-                sub={`Mês: ${pct(month.tacos)}${prevMonth ? ` · mês anterior: ${pct(prevMonth.tacos)}` : ""}`}
+                sub={`Mês: ${pct(month.tacos)}${prevMonth ? ` · mesmo período do mês anterior: ${pct(prevMonth.tacos)}` : ""}`}
             />
             <Kpi
                 label={`ROAS (${window})`}

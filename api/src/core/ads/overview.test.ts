@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { addDays, type AdsDayRow } from "../domain/ads.js";
 import { ProductCostNotFoundError } from "../domain/errors.js";
-import { buildAdsOverview, buildPlan, type AdsOverviewDeps } from "./overview.js";
+import { buildAdsOverview, buildPlan, samePeriodLastDay, type AdsOverviewDeps } from "./overview.js";
 
 const row = (day: string, adKey: string, over: Partial<AdsDayRow> = {}): AdsDayRow => ({
     day, adKey, campaign: `${adKey} (ROAS 5x)`, roasTarget: 5, paused: false, keyword: null, page: null, position: null,
@@ -84,8 +84,13 @@ describe("buildAdsOverview", () => {
         expect(ad.breakevenRoas).toBeCloseTo(3.5714, 3);
         expect(ad.signals.map((s) => s.code)).toContain("below_breakeven");
         expect(ad.profit7AfterAdsCents).toBe(2800 * 5 * 7 - 10_000 * 7);
-        expect(result.plan[0]).toMatchObject({ n: 1, kind: "raise_target", severity: "critical" });
-        expect(result.plan[0]!.title).toContain("5,0x → 4,5x"); // ceil(3,57×2)/2 + 0,5 = 4,5
+        const raise = result.plan.find((item) => item.kind === "raise_target")!;
+        expect(raise).toMatchObject({ severity: "critical", change: { from: "5,0x", to: "4,5x" } });
+        expect(raise.title).toContain("5,0x → 4,5x"); // ceil(3,57×2)/2 + 0,5 = 4,5
+        // Neste cenário o lucro de 7 dias é positivo (28 × 5 vendas × 7 − R$ 700), então não há prejuízo por dia a apontar.
+        expect(raise.impactPerDayCents).toBeNull();
+        // ACOS de 33% fica acima do equilíbrio (28%) por 3 dias seguidos, com R$ 300: também há item de corte, com R$ 100/dia em jogo.
+        expect(result.plan.find((item) => item.kind === "cut")!.impactPerDayCents).toBe(10_000);
     });
     it("sem custo: lucro desconhecido, nunca zero, e o plano pede o custo", async () => {
         const rows = span("2026-12-01", 14, "Kit 12");
@@ -101,7 +106,62 @@ describe("buildAdsOverview", () => {
     });
 });
 
+describe("prejuízo antes do Ads", () => {
+    it("margem negativa vira 'perde dinheiro na venda', nunca 'falta custo', e o plano manda pausar e corrigir", async () => {
+        // preço R$ 100: líquido 78 − custo 90 = −12 → margem −12%
+        const rows = span("2026-12-01", 14, "Kit 12", { investCents: 10_000, revenueCents: 120_000, unitsAds: 8 }); // ROAS 12x
+        const deps: AdsOverviewDeps = {
+            adsRepository: { dailyRange: async () => ({ from: "2026-12-01", to: "2026-12-14" }), listDaily: async () => rows, listAdjustments: async () => [], getAdMap: async () => new Map([["Kit 12", "MLB1"]]) } as never,
+            salesRepository: { listOrderLines: async () => [], listStats: async () => [{ mlb: "MLB1", averagePrice: 10_000 }] as never },
+            pricingRepository: {
+                getComputeInput: async () =>
+                    ({
+                        productCost: { finalCost: 9_000, shippingCost: 0, shippingTaxCredit: 0 },
+                        parameters: { commissionRate: 0.12, commissionCreditRate: 0, salesTaxRate: 0.1, floorMarginPct: 0.05, targetMarginPct: 0.1 },
+                        formulaVersion: "v1",
+                    }) as never,
+            },
+        };
+        const result = await buildAdsOverview(deps, "u1");
+        const codes = result.ads[0]!.signals.map((s) => s.code);
+        expect(codes).toContain("loss_before_ads");
+        expect(codes).not.toContain("no_breakeven");
+        expect(codes).not.toContain("scale_candidate");
+        expect(result.plan[0]).toMatchObject({ kind: "fix_offer", severity: "critical" });
+        expect(result.plan.map((p) => p.kind)).not.toContain("scale");
+    });
+});
+
+describe("TACOS e comparativo mensal", () => {
+    it("TACOS dos 7 dias só usa o faturamento dos dias que têm Ads (dia faltando não infla a base)", async () => {
+        // Ads importado só em 5 dos 7 dias; pedidos existem nos 7. O TACOS tem de usar o total dos 5 dias.
+        const all = span("2026-12-01", 14, "Kit 12");
+        const rows = all.filter((r) => !["2026-12-09", "2026-12-10"].includes(r.day)); // dois dias da janela sem Ads importado
+        const result = await build(rows);
+        const last7 = result.account!.last7;
+        expect(last7.days).toBe(5);
+        expect(last7.totalRevenueCents).toBe(5 * 100_000); // 5 dias × R$ 1.000, não 7
+        expect(last7.tacos).toBeCloseTo((5 * 10_000) / (5 * 100_000));
+    });
+    it("mês anterior entra só até o mesmo dia do mês (mesmo número de dias)", () => {
+        expect(samePeriodLastDay("2026-11", "2026-12-15")).toBe("2026-11-15");
+        expect(samePeriodLastDay("2026-02", "2026-03-31")).toBe("2026-02-28");
+        expect(samePeriodLastDay("2028-02", "2028-03-31")).toBe("2028-02-29");
+        expect(samePeriodLastDay("2026-12", "2027-01-05")).toBe("2026-12-05");
+    });
+});
+
 describe("buildPlan", () => {
+    it("dentro da mesma gravidade, o que mexe com mais dinheiro por dia vem primeiro", () => {
+        const loss = (adKey: string, investCents: number): never =>
+            ({
+                adKey, roasTarget: 5, breakevenRoas: 8, daysSinceChange: null, profit7AfterAdsCents: -investCents, mlb: "MLB1",
+                last7: { investCents, unitsAds: 1 }, signals: [{ code: "below_breakeven", severity: "critical", text: "t" }],
+            }) as never;
+        const plan = buildPlan([loss("Pequeno", 7_000), loss("Grande", 70_000)]);
+        expect(plan.map((p) => p.adKey)).toEqual(["Grande", "Pequeno"]);
+        expect(plan[0]!.impactPerDayCents).toBe(10_000);
+    });
     it("numera do mais grave ao menos grave", () => {
         const ad = (adKey: string, code: "below_breakeven" | "scale_candidate"): never =>
             ({

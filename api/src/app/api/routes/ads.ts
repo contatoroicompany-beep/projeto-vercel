@@ -7,9 +7,10 @@ import type { SalesRepository } from "../../../core/ports/sales-repository.js";
 import { buildAdsOverview } from "../../../core/ads/overview.js";
 import { commitImport, previewImport } from "../../../core/ads/import.js";
 import { AuthenticationError } from "../../../core/domain/errors.js";
+import { isRealDay } from "../../../core/domain/ads.js";
 import { createVerifyAuth } from "../auth.js";
 
-const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const day = z.string().refine(isRealDay, "data inválida");
 const nullableText = z.string().max(2000).nullable();
 
 const rowSchema = z.object({
@@ -46,9 +47,12 @@ const adjustmentSchema = z.object({
     status: nullableText,
 });
 
+/** 12.000 linhas ≈ 3 MB de JSON: cabe no limite de 4,5 MB da Vercel. */
+export const MAX_IMPORT_ROWS = 12_000;
+
 const importSchema = z.object({
     filename: z.string().max(300).nullish(),
-    rows: z.array(rowSchema).max(20_000),
+    rows: z.array(rowSchema).max(MAX_IMPORT_ROWS),
     adjustments: z.array(adjustmentSchema).max(2_000).default([]),
 });
 
@@ -121,6 +125,7 @@ export function registerAdsRoutes(
     app.post<{ Params: { id: string } }>("/ads/imports/:id/undo", { preHandler: verifyAuth }, async (request, reply) => {
         const id = z.uuid().parse(request.params.id);
         const result = await deps.adsRepository.undoImport(userOf(request.userId), id);
+        if (result === "later_import_exists") return reply.status(409).send({ error: "later_import_exists" });
         if (!result) return reply.status(404).send({ error: "not_found_or_already_undone" });
         return result;
     });

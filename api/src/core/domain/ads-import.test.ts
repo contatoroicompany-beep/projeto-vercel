@@ -39,6 +39,8 @@ describe("validateRow", () => {
     it("rejeita data, anúncio e valores inválidos, sem corrigir em silêncio", () => {
         expect(validateRow(row())).toBeNull();
         expect(validateRow(row({ day: "1-Dec" }))).toBe("data inválida");
+        expect(validateRow(row({ day: "2026-02-31" }))).toBe("data inválida");
+        expect(validateRow(row({ day: "2026-13-45" }))).toBe("data inválida");
         expect(validateRow(row({ adKey: "  " }))).toBe("anúncio vazio");
         expect(validateRow(row({ investCents: -1 }))).toBe("investimento inválido");
         expect(validateRow(row({ revenueCents: 10.5 }))).toBe("faturamento inválido");

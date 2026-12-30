@@ -1106,7 +1106,7 @@ export interface AdsDaySeriesPoint {
 }
 
 export type AdsSignalCode =
-    | "below_breakeven" | "no_breakeven" | "cut_acos_35_3d" | "cut_spend_without_sale_7d"
+    | "loss_before_ads" | "below_breakeven" | "no_breakeven" | "cut_acos_35_3d" | "cut_spend_without_sale_7d"
     | "scale_candidate" | "learning_lock" | "position_dropped" | "buying_ranking" | "stopped_spending";
 
 export interface AdsSignal {
@@ -1138,10 +1138,14 @@ export interface AdsAdSummary {
 export interface AdsPlanItem {
     n: number;
     adKey: string;
-    kind: "raise_target" | "cut" | "scale" | "review_cost" | "watch";
+    kind: "raise_target" | "cut" | "scale" | "review_cost" | "watch" | "fix_offer";
     severity: AdsSignal["severity"];
     title: string;
     reason: string;
+    /** O que muda, de → para. */
+    change: { from: string; to: string } | null;
+    /** R$ por dia em jogo (null = não dá para estimar). */
+    impactPerDayCents: number | null;
     locked: boolean;
 }
 
@@ -1264,6 +1268,8 @@ export async function commitAdsImport(config: ApiClientConfig, body: AdsImportBo
 export async function undoAdsImport(config: ApiClientConfig, id: string): Promise<{ removed: number; restored: number }> {
     return apiPost<{ removed: number; restored: number }>(`/ads/imports/${id}/undo`, {}, config);
 }
+
+export const ADS_ROW_LIMIT = 12_000;
 
 export async function getAdsMap(config: ApiClientConfig): Promise<Record<string, string>> {
     return apiGet<Record<string, string>>("/ads/map", config);

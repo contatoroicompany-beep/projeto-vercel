@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { unstable_rethrow } from "next/navigation";
 import {
-    ApiClientError, commitAdsImport, previewAdsImport, setAdsMapping, undoAdsImport,
+    ADS_ROW_LIMIT, ApiClientError, commitAdsImport, previewAdsImport, setAdsMapping, undoAdsImport,
     type AdsImportPreview,
 } from "@/lib/api-client";
 import { withSession } from "@/lib/server/api";
@@ -31,8 +31,10 @@ async function parseUpload(formData: FormData) {
 const describe = (error: unknown) =>
     error instanceof ApiClientError
         ? error.status === 413
-            ? "Arquivo grande demais para enviar."
-            : `O servidor recusou (${error.status}). Nada foi gravado.`
+            ? `Arquivo com linhas demais para enviar de uma vez (máximo ${ADS_ROW_LIMIT.toLocaleString("pt-BR")} linhas de histórico).`
+            : error.status === 400
+              ? "O servidor não aceitou algum valor do arquivo. Nada foi gravado: confira datas e números da planilha."
+              : `O servidor recusou (${error.status}). Nada foi gravado.`
         : error instanceof Error
           ? error.message
           : "Erro inesperado. Nada foi gravado.";
@@ -63,13 +65,15 @@ export async function commitImportAction(_previous: CommitOutcome | null, formDa
     }
 }
 
-export async function undoImportAction(importId: string): Promise<"ok" | "error"> {
+export async function undoImportAction(importId: string): Promise<"ok" | "later_import_exists" | "error"> {
     try {
         await withSession((config) => undoAdsImport(config, importId));
         revalidatePath("/ads");
         return "ok";
     } catch (error) {
         unstable_rethrow(error);
+        // Só a importação mais recente pode ser desfeita: desfazer uma antiga apagaria a mudança de outra.
+        if (error instanceof ApiClientError && error.status === 409) return "later_import_exists";
         return "error";
     }
 }

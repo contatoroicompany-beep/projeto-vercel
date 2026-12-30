@@ -3,6 +3,7 @@ import type { AdsSignal } from "@/lib/api-client";
 import { Badge, type BadgeTone } from "@/components/ui/badge";
 
 const LABELS: Record<AdsSignal["code"], string> = {
+    loss_before_ads: "Perde na venda",
     below_breakeven: "Prejuízo no Ads",
     no_breakeven: "Falta custo",
     cut_acos_35_3d: "ACOS alto 3 dias",
