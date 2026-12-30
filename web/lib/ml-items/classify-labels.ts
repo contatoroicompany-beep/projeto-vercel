@@ -17,4 +17,7 @@ export const CLASSIFY_REASON_LABELS: Record<ClassifyReason, string> = {
     lightning_missing_ref_or_stock: "Oferta relâmpago sem referência ou estoque",
     campaign_forces_discount_below_floor: "A campanha exige desconto abaixo do preço mínimo seguro",
     price_deal_within_floor: "Preço da campanha acima do preço mínimo seguro",
+    stopped: "Parada geral ligada: nada entra sozinho",
+    auto_disabled: "Automático desligado: aguardando sua aprovação",
+    daily_limit_reached: "Limite diário de entradas automáticas atingido",
 };

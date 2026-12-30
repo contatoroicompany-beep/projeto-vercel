@@ -44,6 +44,9 @@ import { DrizzleFinanceRepository } from "../../infra/db/repositories/drizzle-fi
 import { DrizzleScenarioRepository } from "../../infra/db/repositories/drizzle-scenario-repository.js";
 import { DrizzleSweepRunRepository } from "../../infra/db/repositories/drizzle-sweep-run-repository.js";
 import { DrizzleQueueRepository } from "../../infra/db/repositories/drizzle-queue-repository.js";
+import { DrizzleAccountControlsRepository } from "../../infra/db/repositories/drizzle-account-controls-repository.js";
+import type { AccountControlsRepository } from "../../core/ports/account-controls-repository.js";
+import { registerControlsRoutes } from "./routes/controls.js";
 import { DrizzleAuditLogRepository } from "../../infra/db/repositories/drizzle-audit-log-repository.js";
 import { HttpMLApiClient } from "../../infra/ml/http-ml-api-client.js";
 import { HttpMLAuthTokenProvider } from "../../infra/ml/http-ml-auth-token-provider.js";
@@ -94,6 +97,7 @@ export interface ApiDeps extends EnqueueSweepDeps, BulkExitDeps {
     stockRepository: StockRepository;
     pickingRepository: PickingRepository;
     financeRepository: FinanceRepository;
+    accountControlsRepository: AccountControlsRepository;
 }
 
 export interface ApiConfig {
@@ -185,6 +189,7 @@ export function buildServer(deps: ApiDeps, config: ApiConfig): FastifyInstance {
     registerListingSheetRoutes(app, deps, { getKey: config.getKey, issuer: config.issuer, audience: config.audience });
     registerOperationRoutes(app, deps, { getKey: config.getKey, issuer: config.issuer, audience: config.audience });
     registerAiRoutes(app, deps, { getKey: config.getKey, issuer: config.issuer, audience: config.audience });
+    registerControlsRoutes(app, deps, { getKey: config.getKey, issuer: config.issuer, audience: config.audience });
 
     app.setErrorHandler((err, _request, reply) => {
         if (err instanceof AuthenticationError) {
@@ -254,6 +259,7 @@ export function createApiDeps(): ApiDeps {
         pickingRepository: new DrizzlePickingRepository(db),
         financeRepository: new DrizzleFinanceRepository(db),
         auditLogRepository: new DrizzleAuditLogRepository(db),
+        accountControlsRepository: new DrizzleAccountControlsRepository(db),
     };
     return deps;
 }

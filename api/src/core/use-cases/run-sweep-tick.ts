@@ -46,6 +46,10 @@ export async function runSweepTick(
             if (Date.now() - startedAt >= TIME_BUDGET_MS) {
                 break;
             }
+            // Parada geral: o que ainda está na fila não é processado; volta para a fila (abaixo).
+            if ((await deps.accountControlsRepository.get(item.userId)).stopAll) {
+                break;
+            }
 
             let result: ActOnProductResult | undefined;
             let error: unknown;

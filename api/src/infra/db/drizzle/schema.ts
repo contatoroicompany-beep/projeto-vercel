@@ -845,3 +845,35 @@ export const extensionTokens = pgTable(
         lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     }
 );
+
+/**
+ * Controles de escrita automática por conta: o automático nasce desligado (sem linha = desligado),
+ * a parada geral interrompe tudo e há um limite diário de entradas.
+ */
+export const accountControls = pgTable(
+    "account_controls", {
+        userId: uuid("user_id")
+            .primaryKey()
+            .references(() => authUsers.id, { onDelete: "cascade" }),
+
+        autoEnabled: boolean("auto_enabled")
+            .notNull()
+            .default(false),
+
+        stopAll: boolean("stop_all")
+            .notNull()
+            .default(false),
+
+        dailyLimit: integer("daily_limit")
+            .notNull()
+            .default(20),
+
+        stoppedAt: timestamp("stopped_at", { withTimezone: true }),
+
+        stoppedReason: text("stopped_reason"),
+
+        updatedAt: timestamp("updated_at", { withTimezone: true })
+            .notNull()
+            .defaultNow(),
+    }
+);

@@ -150,7 +150,10 @@ export type ClassifyReason =
     | "price_candidate_missing_range"
     | "lightning_missing_ref_or_stock"
     | "campaign_forces_discount_below_floor"
-    | "price_deal_within_floor";
+    | "price_deal_within_floor"
+    | "stopped"
+    | "auto_disabled"
+    | "daily_limit_reached";
 
 export type PricingPreview =
     | {
@@ -1037,4 +1040,36 @@ export async function revokeExtensionToken(id: string, config: ApiClientConfig):
 
 export async function getAiUsage(config: ApiClientConfig): Promise<{ month: string; calls: number; limit: number; configured: boolean }> {
     return apiGet("/ai/usage", config);
+}
+
+// --- Controles de escrita automática (parada geral) ------------------------------------
+
+export interface AccountControls {
+    autoEnabled: boolean;
+    stopAll: boolean;
+    dailyLimit: number;
+    stoppedAt: string | null;
+    stoppedReason: string | null;
+    updatedAt: string | null;
+    /** Entradas automáticas feitas hoje. */
+    autoToday: number;
+}
+
+export async function getControls(config: ApiClientConfig): Promise<AccountControls> {
+    return apiGet<AccountControls>("/controls", config);
+}
+
+export async function setAutoControl(
+    config: ApiClientConfig,
+    input: { autoEnabled: boolean; dailyLimit?: number },
+): Promise<void> {
+    await apiPut<unknown>("/controls/auto", input, config);
+}
+
+export async function stopAllControl(config: ApiClientConfig, reason?: string): Promise<void> {
+    await apiPost<unknown>("/controls/stop-all", { reason }, config);
+}
+
+export async function resumeControl(config: ApiClientConfig): Promise<void> {
+    await apiPost<unknown>("/controls/resume", {}, config);
 }

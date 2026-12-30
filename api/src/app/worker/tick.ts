@@ -14,6 +14,7 @@ import { DrizzleProductRepository } from "../../infra/db/repositories/drizzle-pr
 import { DrizzleStockRepository } from "../../infra/db/repositories/drizzle-stock-repository.js";
 import { DrizzleSalesRepository } from "../../infra/db/repositories/drizzle-sales-repository.js";
 import { SheetPricingRepository } from "../../core/use-cases/listing-sheets.js";
+import { DrizzleAccountControlsRepository } from "../../infra/db/repositories/drizzle-account-controls-repository.js";
 import { DrizzleQueueRepository } from "../../infra/db/repositories/drizzle-queue-repository.js";
 import { DrizzleScenarioRepository } from "../../infra/db/repositories/drizzle-scenario-repository.js";
 import { DrizzleSweepRunRepository } from "../../infra/db/repositories/drizzle-sweep-run-repository.js";
@@ -69,6 +70,7 @@ async function main(): Promise<void> {
             pricingSettingsRepository: new DrizzlePricingSettingsRepository(db),
         }),
         auditLogRepository: new DrizzleAuditLogRepository(db),
+        accountControlsRepository: new DrizzleAccountControlsRepository(db),
         queueRepository: new DrizzleQueueRepository(db, pool),
         sweepRunRepository: new DrizzleSweepRunRepository(db, pool),
         scenarioRepository: new DrizzleScenarioRepository(db),

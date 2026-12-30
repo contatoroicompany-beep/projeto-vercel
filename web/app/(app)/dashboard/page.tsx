@@ -3,6 +3,7 @@ import { AlertTriangle, Eye, Layers, Zap } from "lucide-react";
 import {
     getActionLog,
     getAllScenarios,
+    getControls,
     getMlAccountStatus,
     getMlItems,
     getListingSheets,
@@ -10,6 +11,7 @@ import {
 } from "@/lib/api-client";
 import { daysAgo } from "@/lib/format";
 import { requireApiConfig, settle } from "@/lib/server/api";
+import { WriteControls } from "@/components/dashboard/write-controls";
 import { AutomationCenter } from "@/components/dashboard/automation-center";
 import { RecentDecisions } from "@/components/dashboard/recent-decisions";
 import { SetupChecklist } from "@/components/dashboard/setup-checklist";
@@ -21,12 +23,13 @@ export const metadata: Metadata = { title: "Visão Geral" };
 
 export default async function DashboardPage() {
     const config = await requireApiConfig();
-    const [account, scenarios, log, runs, sheetList] = await Promise.all([
+    const [account, scenarios, log, runs, sheetList, controls] = await Promise.all([
         settle(getMlAccountStatus(config)),
         settle(getAllScenarios(config)),
         settle(getActionLog(config, 200)),
         settle(getSweepRuns(config, 1)),
         settle(getListingSheets(config)),
+        settle(getControls(config)),
     ]);
     const connected = account?.connected === true;
     const listingsPage = connected ? await settle(getMlItems(config, 1)) : null;
@@ -83,6 +86,12 @@ export default async function DashboardPage() {
                     context={reviewMlbs.size === 1 ? "anúncio aguardando você" : "anúncios aguardando você"}
                 />
             </div>
+
+            {controls ? (
+                <div className="mb-6">
+                    <WriteControls controls={controls} />
+                </div>
+            ) : null}
 
             <div className="mt-6">
                 <AutomationCenter

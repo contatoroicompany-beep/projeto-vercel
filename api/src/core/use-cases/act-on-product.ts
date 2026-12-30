@@ -15,6 +15,8 @@ import type {
 } from "../domain/pricing.js";
 import { classify } from "../engine/classify.js";
 import { resolveProtection } from "./resolve-protection.js";
+import { evaluateAutoGate } from "../domain/auto-gate.js";
+import type { AccountControlsRepository } from "../ports/account-controls-repository.js";
 
 export interface ActOnProductInput {
     mlb: string;
@@ -28,6 +30,7 @@ export interface ActOnProductDeps {
     mlApiClient: MLApiClient;
     pricingRepository: PricingRepository;
     auditLogRepository: AuditLogRepository;
+    accountControlsRepository: AccountControlsRepository;
 }
 
 export interface ActOnProductResult {
@@ -158,6 +161,29 @@ export async function actOnProduct(
             throw new Error(
                 `classify() returned "auto" without a payload for candidate ${candidate.id}`,
             );
+        }
+
+        // Trava de escrita: automático desligado, parada geral ou limite diário. Lê de novo a
+        // cada entrada, para a parada valer na hora, e vira sugestão para aprovação manual.
+        const controls = await deps.accountControlsRepository.get(input.userId);
+        const doneToday = controls.autoEnabled && !controls.stopAll
+            ? await deps.accountControlsRepository.countAutoToday(input.userId)
+            : 0;
+        const gate = evaluateAutoGate(controls, doneToday);
+        if (!gate.allowed) {
+            pending++;
+            await deps.auditLogRepository.record({
+                userId: input.userId,
+                sweepId: input.sweepId,
+                scenarioId: input.scenarioId,
+                mlb: input.mlb,
+                branch: "pending",
+                action: "pending_review",
+                reason: gate.reason,
+                request: requestPayload,
+                response: null,
+            });
+            continue;
         }
         try {
             const joinResult = await deps.mlApiClient.joinPromotion(
