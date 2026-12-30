@@ -28,4 +28,6 @@ export interface QueueRepository {
     requeueStale(sweepId: string, olderThanMs: number): Promise<number>;
     /** Devolve à fila exatamente estes itens (os que este tick pegou e não chegou a processar). */
     release(ids: number[]): Promise<void>;
+    /** Itens ainda por fazer (pendentes ou em andamento) desta varredura. */
+    countOpen(sweepId: string): Promise<number>;
 }

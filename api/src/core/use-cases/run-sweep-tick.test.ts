@@ -12,15 +12,17 @@ function build(batch: QueueItem[], stopped: string[]) {
     const markFailed = vi.fn(async () => undefined);
     const release = vi.fn(async () => undefined);
     const requeueStale = vi.fn(async (_sweepId: string, _olderThanMs: number) => 0);
+    const countOpen = vi.fn(async (_sweepId: string) => 0);
+    const markCompleted = vi.fn(async () => undefined);
     const getItem = vi.fn(async () => ({ mlb: "x", title: "x", price: 1000, availableQuantity: 1, status: "paused" }));
     const deps = {
-        queueRepository: { claimBatch: async () => batch, markDone, markFailed, release, requeueStale, enqueue: async () => undefined },
-        sweepRunRepository: { markCompleted: async () => undefined, incrementTotals: vi.fn(async () => undefined) },
+        queueRepository: { claimBatch: async () => batch, markDone, markFailed, release, requeueStale, countOpen, enqueue: async () => undefined },
+        sweepRunRepository: { markCompleted, incrementTotals: vi.fn(async () => undefined) },
         accountControlsRepository: { get: async (userId: string) => ({ ...DEFAULT_CONTROLS, stopAll: stopped.includes(userId) }) },
         mlAuthTokenProvider: { getValidAccessToken: async () => "t" },
         mlApiClient: { getItem },
     } as unknown as RunSweepTickDeps;
-    return { deps, markDone, markFailed, release, requeueStale, getItem };
+    return { deps, markDone, markFailed, release, requeueStale, getItem, countOpen, markCompleted };
 }
 
 describe("runSweepTick", () => {
@@ -37,5 +39,19 @@ describe("runSweepTick", () => {
         expect(markDone).toHaveBeenCalledWith(2);
         expect(getItem).toHaveBeenCalledTimes(1); // nada foi lido para a conta parada
         expect(result.processed).toBe(2);
+    });
+
+    it("lote vazio com itens ainda em andamento NÃO conclui a varredura", async () => {
+        const { deps, countOpen, markCompleted } = build([], []);
+        countOpen.mockResolvedValueOnce(2);
+        const result = await runSweepTick("sw", deps);
+        expect(result.completed).toBe(false);
+        expect(markCompleted).not.toHaveBeenCalled();
+    });
+    it("lote vazio e nada em aberto conclui a varredura", async () => {
+        const { deps, markCompleted } = build([], []);
+        const result = await runSweepTick("sw", deps);
+        expect(result.completed).toBe(true);
+        expect(markCompleted).toHaveBeenCalledTimes(1);
     });
 });

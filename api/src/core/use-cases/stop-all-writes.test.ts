@@ -48,3 +48,22 @@ describe("parada geral vale para toda escrita na conta", () => {
         expect(record.mock.calls[0]![0]).toMatchObject({ action: "copy_applied", mlb: "MLB1" });
     });
 });
+
+describe("parada geral no meio do lote", () => {
+    it("saída em lote para no anúncio seguinte quando a parada é ligada durante o laço", async () => {
+        let calls = 0;
+        const controls = { get: async () => ({ ...DEFAULT_CONTROLS, stopAll: ++calls > 2 }) }; // livre no início e no 1º anúncio; parada depois
+        const leavePromotion = vi.fn(async () => undefined);
+        const deps = {
+            mlAuthTokenProvider: { getValidAccessToken: async () => "t" },
+            mlApiClient: {
+                getPromotionCandidates: async () => [{ kind: "price", type: "SELLER_CAMPAIGN", status: "started", id: "P", originalPrice: 1 }],
+                leavePromotion,
+            },
+            auditLogRepository: { record: vi.fn() },
+            accountControlsRepository: controls,
+        };
+        await expect(bulkExitConfirm({ userId: "u", mlbs: ["MLB1", "MLB2", "MLB3"] }, deps as never)).rejects.toBeInstanceOf(OperationStoppedError);
+        expect(leavePromotion).toHaveBeenCalledTimes(1); // só o primeiro anúncio saiu
+    });
+});

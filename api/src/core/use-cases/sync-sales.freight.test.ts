@@ -43,6 +43,12 @@ describe("frete das vendas", () => {
         await syncSales(deps, "u", { timeBudgetMs: 5000 });
         expect(setShipmentFreight).not.toHaveBeenCalled();
     });
+    it("envio sem preço fica visível como pendente, mas não impede concluir o resto", async () => {
+        const { deps } = build(null);
+        const result = await syncSales(deps, "u", { timeBudgetMs: 5000 });
+        expect(result.freightPending).toBe(1);
+        expect(result.done).toBe(true);
+    });
     it("custo real é dividido pelas unidades do envio", async () => {
         const { deps, setShipmentFreight } = build(1000);
         await syncSales(deps, "u", { timeBudgetMs: 5000 });

@@ -31,3 +31,23 @@ Rodada 1: 9 agentes, 30/12/2026. Cada achado foi conferido no código antes de a
 - Documentação oficial do Mercado Livre não conferida (domínio bloqueado na rede da sessão): `api-verificada.md`.
 - `findOldestRunning` é global; migração `0100` ainda não aplicada no banco; RLS ligado sem política (conferir o papel de conexão).
 - Painel sem lucro do dia e sem conta que formou o número (fases 2 e 3).
+
+## Rodada 2 (3 agentes, sobre o commit 7279d45)
+Corrigidos e testados:
+- Releitura que falha depois do join devolvia a vaga e gravava "falhou": agora vira `join_not_confirmed`, vaga gasta.
+- Queda de rede no join não deixava registro: agora grava `join_outcome_unknown` e o erro sobe; os dois contam na regra de 7 dias.
+- Parada geral não cortava a saída em lote já em andamento: agora confere a cada anúncio.
+- Varredura era concluída com itens ainda "em andamento": só conclui quando não resta nada (`countOpen`).
+- Envio sem frete segurava categorias e o "concluído" da sincronização: segue visível como pendente, mas não bloqueia.
+- `join_not_confirmed` agora também impede uma 2ª promoção de preço na mesma rodada.
+
+Abertos (rodada 2):
+- LIGHTNING e DOD ficam só como sugestão: falta o caminho de aprovação manual que escreve (fases 5 e 6). Ao criar, o ID da relâmpago é o `refId`.
+- Renovação de token: timeout ou 5xx depois de consumir o refresh_token pode perder o novo token; falta tratar `invalid_grant` com alerta na tela.
+- Releitura logo após o join pode ver atraso do Mercado Livre e gerar falso "não confirmado": avaliar espera curta.
+- Teto de 20% usa `item.price`; se o anúncio já estiver em promoção, a base pode estar errada (conferir na documentação).
+- Falha de rede ao descobrir o dono do anúncio usa a conta principal (multi-conta).
+- A trava do token usa uma conexão do pool durante a chamada ao Mercado Livre (até 15 s): conferir o tamanho do pool.
+- Falta teste de integração com Postgres real para `reserveAuto` e a trava do token.
+- Itens "held: parada geral" ficam como falhados; uma nova varredura os refaz.
+- Medição de resultado com base justa, canibalização por família e aviso de rebate terminando antes da promoção: ainda não existem.

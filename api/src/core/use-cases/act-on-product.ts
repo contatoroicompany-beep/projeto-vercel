@@ -227,10 +227,18 @@ export async function actOnProduct(
         try {
             const joinResult = await deps.mlApiClient.joinPromotion(accessToken, input.mlb, decision.payload);
 
-            // Escrita conferida: relê no Mercado Livre e só então marca como aplicada.
-            const confirmed = await confirmJoined(deps, accessToken, input.mlb, decision.payload);
+            // Escrita conferida: relê no Mercado Livre e só então marca como aplicada. Falha ao reler
+            // NÃO devolve a vaga (a entrada já aconteceu): vira "não confirmado" para uma pessoa conferir.
+            let confirmed = false;
+            try {
+                confirmed = await confirmJoined(deps, accessToken, input.mlb, decision.payload);
+            } catch (error) {
+                if (!(error instanceof MLApiError)) throw error;
+            }
             if (!confirmed) {
-                // A vaga fica gasta (a entrada pode ter acontecido). Pessoa confere.
+                // A vaga fica gasta (a entrada pode ter acontecido). Pessoa confere. Como o preço
+                // pode ter mudado, nenhuma outra promoção de preço entra nesta rodada.
+                if (decision.payload.kind === "price") enteredPriceThisRun = true;
                 pending++;
                 await deps.auditLogRepository.record({
                     userId: input.userId,
@@ -261,7 +269,19 @@ export async function actOnProduct(
             });
         } catch (err) {
             if (!(err instanceof MLApiError)) {
-                // Não sabemos se entrou: a vaga fica gasta e o erro sobe.
+                // Não sabemos se entrou (queda de rede, tempo esgotado): a vaga fica gasta, o desfecho
+                // desconhecido fica registrado (vale para a regra de 7 dias) e o erro sobe.
+                await deps.auditLogRepository.record({
+                    userId: input.userId,
+                    sweepId: input.sweepId,
+                    scenarioId: input.scenarioId,
+                    mlb: input.mlb,
+                    branch: "pending",
+                    action: "pending_review",
+                    reason: "join_outcome_unknown",
+                    request: requestPayload,
+                    response: { error: { message: err instanceof Error ? err.message : String(err) } },
+                });
                 throw err;
             }
             // O Mercado Livre recusou: nada entrou, devolve a vaga.

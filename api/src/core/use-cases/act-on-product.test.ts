@@ -171,3 +171,24 @@ describe("condições da entrada automática (seção 9.1)", () => {
         expect(records.map((r) => r.reason)).toContain("daily_limit_reached");
     });
 });
+
+describe("falhas depois de entrar (rodada 2 da auditoria)", () => {
+    it("falha ao rereler NÃO devolve a vaga: a entrada já aconteceu e vira 'não confirmado'", async () => {
+        const { deps, releaseAuto, records } = build();
+        let reads = 0;
+        (deps.mlApiClient as { getPromotionCandidates: unknown }).getPromotionCandidates = async () => {
+            reads++;
+            if (reads === 1) return [price()];
+            throw new MLApiError("fora do ar", 503, "MLB1");
+        };
+        const result = await actOnProduct(input, deps);
+        expect(releaseAuto).not.toHaveBeenCalled();
+        expect(result).toEqual({ auto: 0, pending: 1, skip: 0 });
+        expect(records).toEqual([{ action: "pending_review", reason: "join_not_confirmed" }]);
+    });
+    it("queda de rede no join: desfecho desconhecido fica registrado e o erro sobe", async () => {
+        const { deps, records } = build({ joinError: new Error("rede caiu") });
+        await expect(actOnProduct(input, deps)).rejects.toThrow("rede caiu");
+        expect(records).toEqual([{ action: "pending_review", reason: "join_outcome_unknown" }]);
+    });
+});

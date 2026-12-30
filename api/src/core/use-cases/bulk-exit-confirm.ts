@@ -34,6 +34,10 @@ export async function bulkExitConfirm(
     let failed = 0;
 
     for (const mlb of new Set(input.mlbs)) {
+        // A parada geral também corta o lote em andamento: confere a cada anúncio.
+        if ((await deps.accountControlsRepository.get(input.userId)).stopAll) {
+            throw new OperationStoppedError();
+        }
         const accessToken = await tokenForItem(deps.mlAuthTokenProvider, input.userId, mlb);
         let candidates: PromotionCandidate[];
         try {

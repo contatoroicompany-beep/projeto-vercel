@@ -109,12 +109,14 @@ export async function syncSales(
 
         let shipmentsPriced = 0;
         let freightPending = 0;
+        let freightUnpriceable = 0;
         if (ordersCaughtUp) {
             freightPending = await deps.salesRepository.countShipmentsToPrice(userId);
             // Envios que o Mercado Livre não soube precificar agora: ficam SEM frete (nunca R$ 0) e
             // aparecem como "falta frete" no lucro. Voltam a ser tentados na próxima sincronização.
             const unpriced = new Set<string>();
             const priced = new Set<string>();
+            const countUnpriced = () => (freightUnpriceable = unpriced.size);
             freight: while (freightPending > 0 && now() < deadline) {
                 const listed = await deps.salesRepository.listShipmentsToPrice(userId, FREIGHT_BATCH);
                 const shipments = listed.filter((shipment) => !unpriced.has(shipment.shipmentId));
@@ -142,6 +144,7 @@ export async function syncSales(
                             priced.add(shipment.shipmentId);
                         }),
                     );
+                    countUnpriced();
                     shipmentsPriced = priced.size;
                     freightPending = Math.max(0, freightPending - chunk.filter((shipment) => priced.has(shipment.shipmentId)).length);
                 }
@@ -150,7 +153,9 @@ export async function syncSales(
 
         let categoriesCached = 0;
         let categoriesPending = 0;
-        if (ordersCaughtUp && freightPending === 0) {
+        // Envios que o Mercado Livre não soube precificar não seguram o resto: seguem visíveis em `freightPending`.
+        const freightBlocking = Math.max(0, freightPending - freightUnpriceable);
+        if (ordersCaughtUp && freightBlocking === 0) {
             const categories = await deps.salesRepository.listUncachedCategoryIds(userId);
             categoriesPending = categories.length;
             for (const categoryId of categories) {
@@ -162,7 +167,7 @@ export async function syncSales(
             }
         }
 
-        const done = ordersCaughtUp && freightPending === 0 && categoriesPending === 0;
+        const done = ordersCaughtUp && freightBlocking === 0 && categoriesPending === 0;
         await deps.salesRepository.saveSyncState(userId, { lastRunAt: new Date(now()), lastError: null });
 
         const ordersProgress = accountProgress.reduce((sum, progress) => sum + progress, 0) / accountProgress.length;

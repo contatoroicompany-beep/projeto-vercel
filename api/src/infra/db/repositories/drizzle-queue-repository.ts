@@ -96,4 +96,12 @@ export class DrizzleQueueRepository implements QueueRepository {
             // Só o que ainda está "em andamento": nunca desfaz um item já concluído.
             .where(and(inArray(sweepQueue.id, ids), eq(sweepQueue.status, "running")));
     }
+
+    async countOpen(sweepId: string): Promise<number> {
+        const [row] = await this.db
+            .select({ total: sql<number>`count(*)::int` })
+            .from(sweepQueue)
+            .where(and(eq(sweepQueue.sweepId, sweepId), inArray(sweepQueue.status, ["pending", "running"])));
+        return row?.total ?? 0;
+    }
 }

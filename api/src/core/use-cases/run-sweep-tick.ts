@@ -35,6 +35,10 @@ export async function runSweepTick(
 
     const batch: QueueItem[] = await deps.queueRepository.claimBatch(sweepId, BATCH_LIMIT);
     if (batch.length === 0) {
+        // Só conclui quando não resta nada: itens "em andamento" de um tick que caiu ainda voltam à fila.
+        if ((await deps.queueRepository.countOpen(sweepId)) > 0) {
+            return { processed: 0, auto: 0, pending: 0, skip: 0, failed: 0, completed: false };
+        }
         await deps.sweepRunRepository.markCompleted(sweepId);
         return { processed: 0, auto: 0, pending: 0, skip: 0, failed: 0, completed: true };
     }

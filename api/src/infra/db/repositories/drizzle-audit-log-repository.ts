@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, or } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type {
     ActionLogEntry,
@@ -56,7 +56,11 @@ export class DrizzleAuditLogRepository implements AuditLogRepository {
                 and(
                     eq(actionLog.userId, userId),
                     eq(actionLog.mlb, mlb),
-                    inArray(actionLog.action, ["enter_auto", "enter_upgrade", "exit_confirmed"]),
+                    or(
+                        inArray(actionLog.action, ["enter_auto", "enter_upgrade", "exit_confirmed"]),
+                        // Entrada não confirmada ou de desfecho desconhecido também conta como mudança possível.
+                        and(eq(actionLog.action, "pending_review"), inArray(actionLog.reason, ["join_not_confirmed", "join_outcome_unknown"])),
+                    ),
                     gte(actionLog.createdAt, since),
                 ),
             )
